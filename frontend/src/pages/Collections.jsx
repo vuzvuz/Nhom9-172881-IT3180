@@ -14,7 +14,7 @@ export default function Collections({ user }) {
   const resource = useResources(feeApi.list);
   const [params] = useSearchParams();
   const [period, setPeriod] = useState(params.get('ky') || demoPeriod);
-  const [query, setQuery] = useState('');
+  const [query, setQuery] = useState(params.get('canHo') || '');
   const [status, setStatus] = useState('');
   const [selected, setSelected] = useState(null);
   const [busy, setBusy] = useState(false);

@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react';
-import { Banknote, Building2, CalendarDays, KeyRound, LayoutDashboard, List, LogOut, Menu, Users, X } from 'lucide-react';
+import { Banknote, Building2, CalendarDays, ChartNoAxesCombined, KeyRound, LayoutDashboard, List, LogOut, MapPin, Menu, Users, X } from 'lucide-react';
 import { NavLink, Outlet, useLocation } from 'react-router-dom';
 import Brand from './Brand.jsx';
 
@@ -7,7 +7,9 @@ const mainLinks = [
   { path: '/', label: 'Tổng quan', Icon: LayoutDashboard },
   { path: '/ho-gia-dinh', label: 'Hộ gia đình', Icon: Building2 },
   { path: '/nhan-khau', label: 'Nhân khẩu', Icon: Users },
+  { path: '/tam-tru-tam-vang', label: 'Tạm trú/Tạm vắng', Icon: MapPin },
 ];
+const reportLink = { path: '/bao-cao', label: 'Báo cáo thống kê', Icon: ChartNoAxesCombined };
 const passwordLink = { path: '/doi-mat-khau', label: 'Đổi mật khẩu', Icon: KeyRound };
 const feeLinks = [
   { path: '/khoan-thu', label: 'Danh mục khoản thu', Icon: List },
@@ -35,6 +37,8 @@ function Sidebar({ onLogout, onNavigate, mobile = false }) {
         {mainLinks.map((link) => <NavigationLink key={link.path} link={link} onClick={onNavigate} />)}
         <div className="nav-label nav-label--second">THU PHÍ</div>
         {feeLinks.map((link) => <NavigationLink key={link.path} link={link} onClick={onNavigate} />)}
+        <div className="nav-label nav-label--second">BÁO CÁO</div>
+        <NavigationLink link={reportLink} onClick={onNavigate} />
         <div className="nav-label nav-label--second">TÀI KHOẢN</div>
         <NavigationLink link={passwordLink} onClick={onNavigate} />
       </nav>
@@ -48,7 +52,7 @@ function Sidebar({ onLogout, onNavigate, mobile = false }) {
 export default function AppLayout({ user, onLogout }) {
   const { pathname } = useLocation();
   const menu = useRef(null);
-  const current = [...mainLinks, ...feeLinks, passwordLink].find((item) => item.path === pathname);
+  const current = [...mainLinks, ...feeLinks, reportLink, passwordLink].find((item) => item.path === pathname);
   const closeMenu = () => menu.current?.close();
 
   useEffect(() => {

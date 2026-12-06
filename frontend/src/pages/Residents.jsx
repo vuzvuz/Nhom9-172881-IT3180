@@ -94,7 +94,7 @@ export default function Residents() {
         </div>
         <ResourceState {...resources}>
           {filtered.length ? (
-            <DataTable label="Danh sách nhân khẩu" columns={['Họ và tên', 'Ngày sinh', 'CCCD', 'Quan hệ với chủ hộ', 'Căn hộ', 'Thao tác']}>
+            <DataTable label="Danh sách nhân khẩu" columns={['Họ và tên', 'Ngày sinh', 'CCCD', 'Quan hệ với chủ hộ', 'Căn hộ', 'Cư trú', 'Thao tác']}>
               {filtered.map((resident) => (
                 <tr key={resident.id}>
                   <th scope="row"><div className="cell-leading"><span className="table-icon"><UserRound size={17} /></span>{resident.fullName}</div></th>
@@ -102,6 +102,7 @@ export default function Residents() {
                   <td>{resident.nationalId || '—'}</td>
                   <td>{resident.relationship}</td>
                   <td><span className="apartment-tag">{apartmentNumbers.get(resident.householdId) ?? '—'}</span></td>
+                  <td><span className="residency-status">{resident.residencyStatus || 'Thường trú'}</span></td>
                   <td>
                     <button className="icon-button edit-button" onClick={() => openForm(resident)} aria-label={`Sửa ${resident.fullName}`}>
                       <Pencil size={17} />

@@ -1,4 +1,4 @@
-# BlueMoon Frontend · Sprint 1
+# BlueMoon Frontend · Sprint 1–3
 
 Cổng quản trị chung cư BlueMoon viết bằng React, Vite, React Router, Lucide React và CSS thuần.
 
@@ -42,7 +42,7 @@ Các trang không gọi API trực tiếp mà đi qua `src/services/index.js`. F
 
 | Đường dẫn | Nội dung |
 | --- | --- |
-| `src/pages/` | Năm trang Sprint 1 |
+| `src/pages/` | Các trang Sprint 1, thu phí Sprint 2 và cư trú/báo cáo Sprint 3 |
 | `src/components/` | Bố cục, bảng, trường nhập, modal và phản hồi |
 | `src/hooks/` | Trạng thái tải dữ liệu và xử lý biểu mẫu |
 | `src/data/` | Dữ liệu mẫu |
@@ -51,3 +51,13 @@ Các trang không gọi API trực tiếp mà đi qua `src/services/index.js`. F
 | `src/utils/` | Định dạng và chuẩn hóa tìm kiếm |
 
 Xem [mô hình dữ liệu và hợp đồng API đề xuất](docs/data-contract.md) để tích hợp backend.
+
+## Sprint 3
+
+- `/tam-tru-tam-vang`: đăng ký tạm trú/tạm vắng, lọc, xem chi tiết và xuất danh sách TXT UTF-8.
+- `/bao-cao`: tổng phải thu/đã thu/còn nợ từ bảng phí Sprint 2; xem theo tháng, khoảng kỳ, khoản thu và trạng thái thanh toán.
+- Nhân khẩu hiển thị trạng thái cư trú; báo cáo có thể chuyển đến thu phí đúng kỳ/căn hộ.
+- Dữ liệu cũ tiếp tục dùng; không cần xóa hoặc reset localStorage/IndexedDB. Dùng cùng URL origin (localhost và 127.0.0.1 có storage riêng).
+- Chạy `npm.cmd test` để kiểm tra logic và mock API; `npm.cmd run build` để build.
+
+Xem [tài liệu Sprint 2](../docs/frontend-sprint2.md) và [Sprint 3: hướng dẫn demo, kiểm thử, ERD, SQL, API, giả định và giới hạn](../docs/frontend-sprint3.md). Trạng thái cư trú demo đổi ngay khi xác nhận và không tự hoàn nguyên sau hết hạn; thời hạn được hiển thị riêng. Chưa có backend thật hoặc UAT hoàn chỉnh.

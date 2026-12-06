@@ -6,6 +6,7 @@ export function useResources(load) {
 
   useEffect(() => {
     let active = true;
+    setState({ data: null, error: '', loading: true });
     load()
       .then((data) => { if (active) setState({ data, error: '', loading: false }); })
       .catch(() => {

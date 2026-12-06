@@ -1,10 +1,11 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 
 export function useForm(initialValues, validate, save, onSuccess) {
   const [values, setValues] = useState(initialValues);
   const [errors, setErrors] = useState({});
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const submitting = useRef(false);
 
   return {
     error,
@@ -25,13 +26,14 @@ export function useForm(initialValues, validate, save, onSuccess) {
     },
     async submit(event) {
       event.preventDefault();
-      if (busy) return;
+      if (submitting.current) return;
 
       const nextErrors = validate(values);
       setErrors(nextErrors);
       setError('');
       if (Object.keys(nextErrors).length) return;
 
+      submitting.current = true;
       setBusy(true);
       try {
         const result = await save(values);
@@ -40,6 +42,7 @@ export function useForm(initialValues, validate, save, onSuccess) {
         setErrors(failure.fields ?? {});
         setError(failure.message || 'Không thể lưu dữ liệu. Vui lòng thử lại.');
       } finally {
+        submitting.current = false;
         setBusy(false);
       }
     },
