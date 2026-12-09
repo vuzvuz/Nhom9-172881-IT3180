@@ -7,7 +7,7 @@ import Modal from '../components/Modal.jsx';
 import { relationships } from '../data/mockData.js';
 import { useForm } from '../hooks/useForm.js';
 import { useResources } from '../hooks/useResources.js';
-import { householdApi, residentApi } from '../services/mockApi.js';
+import { householdApi, residentApi } from '../services/index.js';
 import { dateInputValue, validateResident } from '../services/validation.js';
 import { formatBirthDate } from '../utils/format.js';
 

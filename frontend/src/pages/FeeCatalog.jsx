@@ -7,7 +7,8 @@ import { DataTable, FormActions, PageHeading } from '../components/Management.js
 import Modal from '../components/Modal.jsx';
 import { useForm } from '../hooks/useForm.js';
 import { useResources } from '../hooks/useResources.js';
-import { feeApi, validateFee } from '../services/feeApi.js';
+import { validateFee } from '../services/feeApi.js';
+import { feeApi } from '../services/index.js';
 import { searchText } from '../utils/format.js';
 
 const blank = { name: '', type: 'required', rate: '', start: '', end: '', note: '' };

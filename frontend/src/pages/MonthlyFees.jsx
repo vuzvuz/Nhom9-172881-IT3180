@@ -4,7 +4,8 @@ import { EmptyState, Feedback, ResourceState } from '../components/Feedback.jsx'
 import { money, PeriodField, periodLabel, Status } from '../components/FeeControls.jsx';
 import { DataTable, PageHeading } from '../components/Management.jsx';
 import { useResources } from '../hooks/useResources.js';
-import { applicableFees, feeApi } from '../services/feeApi.js';
+import { applicableFees } from '../services/feeApi.js';
+import { feeApi } from '../services/index.js';
 import { demoPeriod } from '../data/feeDemo.js';
 import { formatNumber } from '../utils/format.js';
 

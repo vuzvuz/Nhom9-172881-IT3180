@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import AppLayout from './components/AppLayout.jsx';
 import Dashboard from './pages/Dashboard.jsx';
@@ -10,16 +10,28 @@ import FeeCatalog from './pages/FeeCatalog.jsx';
 import MonthlyFees from './pages/MonthlyFees.jsx';
 import Collections from './pages/Collections.jsx';
 import './styles/fees.css';
-import { authApi } from './services/mockApi.js';
+import { authApi } from './services/index.js';
+import { UNAUTHORIZED_EVENT } from './services/http.js';
 
 export default function App() {
-  const [user, setUser] = useState(authApi.session);
+  // undefined = đang kiểm tra phiên đăng nhập với backend; null = chưa đăng nhập.
+  const [user, setUser] = useState(undefined);
   const { pathname, state } = useLocation();
+
+  useEffect(() => {
+    let active = true;
+    authApi.restore().then((current) => { if (active) setUser(current); });
+    const expired = () => setUser(null);
+    window.addEventListener(UNAUTHORIZED_EVENT, expired);
+    return () => { active = false; window.removeEventListener(UNAUTHORIZED_EVENT, expired); };
+  }, []);
 
   function logout() {
     authApi.logout();
     setUser(null);
   }
+
+  if (user === undefined) return <main className="login" aria-busy="true" />;
 
   return (
     <Routes>

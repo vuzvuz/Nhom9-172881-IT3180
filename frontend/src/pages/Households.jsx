@@ -7,7 +7,7 @@ import { FormActions, PageHeading } from '../components/Management.jsx';
 import Modal from '../components/Modal.jsx';
 import { useForm } from '../hooks/useForm.js';
 import { useResources } from '../hooks/useResources.js';
-import { householdApi } from '../services/mockApi.js';
+import { householdApi } from '../services/index.js';
 import { validateHousehold } from '../services/validation.js';
 import { searchText } from '../utils/format.js';
 

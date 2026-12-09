@@ -14,7 +14,23 @@ npm.cmd run dev
 
 Mở địa chỉ Vite in ra, thường là `http://localhost:5173`. Dùng `npm.cmd run build` để tạo bản production và `npm.cmd run preview` để xem bản build. Khi phục vụ bản build trên hosting tĩnh, cấu hình chuyển các đường dẫn ứng dụng về `index.html` để tải lại trang con được.
 
-## Dùng thử
+## Kết nối backend
+
+Mặc định frontend gọi **backend thật** qua đường dẫn `/api`. Khi chạy `npm run dev`, Vite chuyển tiếp `/api` sang `http://localhost:5000`, nên trình duyệt coi như cùng địa chỉ và cookie đăng nhập hoạt động bình thường.
+
+1. Chạy backend theo `backend/README.md` (MySQL, `.env`, tạo tài khoản, `npm run dev`). Khi nạp `schema.sql`, thêm `--default-character-set=utf8mb4` để các giá trị tiếng Việt như `'Tiền mặt'` không bị lưu sai.
+2. Chạy frontend như hướng dẫn ở trên rồi đăng nhập bằng tài khoản vừa tạo.
+
+Tùy chọn trong `frontend/.env` (xem `.env.example`):
+
+| Biến | Ý nghĩa |
+| --- | --- |
+| `VITE_API_URL` | Địa chỉ backend mà Vite chuyển tiếp tới, mặc định `http://localhost:5000` |
+| `VITE_USE_MOCK` | Đặt `true` để chạy bằng dữ liệu giả như trước, không cần backend |
+
+Các trang không gọi API trực tiếp mà đi qua `src/services/index.js`. File này chọn `backendApi.js` (API thật, dùng `http.js`) hoặc các service mô phỏng (`mockApi.js`, `feeApi.js`). Khi phiên hết hạn (401), ứng dụng tự đưa người dùng về trang đăng nhập.
+
+## Dùng thử (chế độ dữ liệu giả)
 
 - Tài khoản demo là `admin`, mật khẩu ban đầu là `BlueMoon123!`.
 - Đăng nhập để xem tổng quan, tìm kiếm và thêm hộ gia đình, lọc và chỉnh sửa danh sách nhân khẩu, hoặc đổi mật khẩu.
@@ -30,7 +46,7 @@ Mở địa chỉ Vite in ra, thường là `http://localhost:5173`. Dùng `npm.
 | `src/components/` | Bố cục, bảng, trường nhập, modal và phản hồi |
 | `src/hooks/` | Trạng thái tải dữ liệu và xử lý biểu mẫu |
 | `src/data/` | Dữ liệu mẫu |
-| `src/services/` | API mô phỏng và quy tắc kiểm tra đầu vào |
+| `src/services/` | Gọi API backend (`backendApi.js`, `http.js`), API mô phỏng và quy tắc kiểm tra đầu vào |
 | `src/styles/` | CSS cơ sở và bố cục responsive |
 | `src/utils/` | Định dạng và chuẩn hóa tìm kiếm |
 

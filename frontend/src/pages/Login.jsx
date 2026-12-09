@@ -4,7 +4,7 @@ import { Feedback } from '../components/Feedback.jsx';
 import { InputField, PasswordField } from '../components/Fields.jsx';
 import Skyline from '../components/Skyline.jsx';
 import { useForm } from '../hooks/useForm.js';
-import { authApi, demoCredentials } from '../services/mockApi.js';
+import { authApi, demoCredentials } from '../services/index.js';
 import { validateLogin } from '../services/validation.js';
 
 const initialValues = { username: '', password: '' };

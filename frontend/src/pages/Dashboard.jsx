@@ -5,7 +5,7 @@ import HouseholdTable from '../components/HouseholdTable.jsx';
 import { PageHeading } from '../components/Management.jsx';
 import Skyline from '../components/Skyline.jsx';
 import { useResources } from '../hooks/useResources.js';
-import { householdApi, residentApi } from '../services/mockApi.js';
+import { householdApi, residentApi } from '../services/index.js';
 import { formatNumber, formatToday } from '../utils/format.js';
 
 async function loadDashboard() {

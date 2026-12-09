@@ -4,7 +4,7 @@ import { Feedback } from '../components/Feedback.jsx';
 import { PasswordField } from '../components/Fields.jsx';
 import { FormActions, PageHeading } from '../components/Management.jsx';
 import { useForm } from '../hooks/useForm.js';
-import { authApi } from '../services/mockApi.js';
+import { authApi } from '../services/index.js';
 import { validatePasswordChange } from '../services/validation.js';
 
 const initialValues = { currentPassword: '', newPassword: '', confirmPassword: '' };

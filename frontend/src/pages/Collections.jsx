@@ -7,7 +7,7 @@ import { DataTable, FormActions, PageHeading } from '../components/Management.js
 import Modal from '../components/Modal.jsx';
 import { demoPeriod } from '../data/feeDemo.js';
 import { useResources } from '../hooks/useResources.js';
-import { feeApi } from '../services/feeApi.js';
+import { feeApi } from '../services/index.js';
 import { searchText } from '../utils/format.js';
 
 export default function Collections({ user }) {
