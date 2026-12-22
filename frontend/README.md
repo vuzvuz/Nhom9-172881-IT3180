@@ -12,7 +12,25 @@ npm.cmd ci
 npm.cmd run dev
 ```
 
-Mở địa chỉ Vite in ra, thường là `http://localhost:5173`. Dùng `npm.cmd run build` để tạo bản production và `npm.cmd run preview` để xem bản build. Mock authentication chỉ tự bật ở `npm.cmd run dev`; bản production mặc định khóa đăng nhập cho đến khi tích hợp xác thực thật. Khi phục vụ bản build trên hosting tĩnh, cấu hình chuyển các đường dẫn ứng dụng về `index.html` để tải lại trang con được.
+Mở địa chỉ Vite in ra, thường là `http://localhost:5173`. Dùng `npm.cmd run build` để tạo bản production và `npm.cmd run preview` để xem bản build. Mặc định sử dụng xác thực backend thật; muốn demo offline cần đặt `VITE_USE_MOCK=true`. Khi phục vụ bản build trên hosting tĩnh, cấu hình chuyển các đường dẫn ứng dụng về `index.html` để tải lại trang con được.
+
+## Tích hợp vào repository nhóm
+
+Nhánh này kế thừa `main` tại `0f14ec0` của `vuzvuz/Nhom9-172881-IT3180`, giữ nguyên lớp API thật và proxy đã có, rồi cherry-pick Sprint 3 và RBAC (giữ AuthorDate). Chỉ frontend và tài liệu Sprint 3 thay đổi; không sửa thư mục hoặc nhánh backend.
+
+- Chế độ thật: giữ `/auth/session`, `/auth/login`, `/auth/logout`, `/auth/change-password` cùng các endpoint hộ, nhân khẩu và thu phí đang có. Frontend nhận `role` từ phản hồi auth, không tự gán ADMIN cho tài khoản legacy thiếu role. Backend cần bổ sung role/quyền nếu chưa hỗ trợ.
+- US-07 đọc bảng phí thật qua adapter hiện có; Thủ quỹ không gọi API hồ sơ dân cư. Thông tin căn hộ trên dashboard tài chính lấy từ snapshot kỳ gần nhất.
+- US-03 hiện có đầy đủ mock để demo. Chế độ thật hiển thị thông báo chưa tích hợp API cư trú; không ghép dữ liệu local với nhân khẩu trên server, không tự tạo endpoint/backend.
+- Hướng dẫn RBAC và kết quả 33 test/12 test bên dưới là phần bàn giao mock gốc. Sau tích hợp: **36 unit test, 12 E2E demo và 2 E2E adapter backend**. Kiểm thử adapter dùng phản hồi HTTP mô phỏng, chưa phải kiểm thử với máy chủ/MySQL thật.
+
+Chạy demo offline trên PowerShell:
+
+```powershell
+$env:VITE_USE_MOCK = 'true'
+npm.cmd run dev
+```
+
+Kiểm thử: `npm.cmd test`, `npm.cmd run test:e2e`, `npm.cmd run test:e2e:backend`, `npm.cmd run build`. Không cần bật biến demo cho các lệnh kiểm thử vì cấu hình Playwright thiết lập chế độ riêng. Bản build demo cần cả `VITE_USE_MOCK=true` và `VITE_ENABLE_DEMO_AUTH=true`; bản build thông thường giữ backend thật.
 
 ## Kết nối backend
 
@@ -86,7 +104,7 @@ Admin thấy toàn bộ dữ liệu hiện có. Ban quản trị không mount ph
 
 ### Luồng xác thực và kiểm tra quyền
 
-1. `authApi.js` tách adapter mock development/demo khỏi service dữ liệu. Repository hiện chưa có luồng frontend kết nối auth backend thật; không tự gọi endpoint giả định. Mock chỉ tự bật khi Vite DEV, hoặc được bật rõ ràng bằng `VITE_ENABLE_DEMO_AUTH=true` cho một bản demo.
+1. `authApi.js` tách adapter mock development/demo khỏi service dữ liệu. `index.js` giữ mặc định adapter backend thật từ repository đích. Mock chỉ được chọn khi `VITE_USE_MOCK=true`; adapter mock chỉ hoạt động khi Vite DEV hoặc `VITE_ENABLE_DEMO_AUTH=true` cho bản demo.
 2. Form chỉ nhập username/password. Role lấy từ hồ sơ account của adapter. Session không chứa role; giá trị role nhét thêm vào storage hoặc form bị bỏ qua, username không nhận diện được không tạo phiên. Role không hợp lệ/mất role không được mặc định ADMIN.
 3. Login thành công phục hồi route nội bộ đã yêu cầu nếu account có quyền. Nếu không, Admin/Ban quản trị về `/`, Thủ quỹ về `/bao-cao`. Không nhận redirect bên ngoài hoặc route chưa đăng ký.
 4. `permissions.js` là nơi duy nhất định nghĩa role → permission và route → permission. Sidebar desktop/mobile lọc qua cùng chính sách; nhóm menu rỗng bị ẩn. Dashboard dùng các khối dân cư/tài chính chung thay vì ba giao diện sao chép.
@@ -99,8 +117,10 @@ Admin thấy toàn bộ dữ liệu hiện có. Ban quản trị không mount ph
 
 ```powershell
 $env:VITE_ENABLE_DEMO_AUTH = 'true'
+$env:VITE_USE_MOCK = 'true'
 npm.cmd run build
 Remove-Item Env:VITE_ENABLE_DEMO_AUTH
+Remove-Item Env:VITE_USE_MOCK
 npm.cmd run preview
 ```
 
@@ -148,4 +168,4 @@ Kết quả xác minh đợt RBAC: **33/33 test Node và 12/12 test Chrome đạ
 
 **Phân quyền frontend chỉ kiểm soát giao diện và luồng thao tác, không phải cơ chế bảo mật hoàn chỉnh.** Người dùng có thể đọc/chỉnh sửa storage và mã JavaScript của mock trong trình duyệt. Dữ liệu mock vẫn ở cùng origin; service chỉ chiếu dữ liệu tối thiểu cho UI, không tạo ranh giới bảo mật ở tầng lưu trữ.
 
-Backend cần xác thực phiên và kiểm tra role/quyền trên từng API, lấy role từ nguồn tin cậy, từ chối role lạ và lọc dữ liệu ở server. API phục vụ thu phí cần trả thông tin căn hộ tối thiểu; API hồ sơ dân cư và API tài chính phải kiểm tra quyền độc lập. Cần cơ chế session expiry/revocation, đổi mật khẩu an toàn, hủy/loại phản hồi request cũ và kiểm tra lại quyền khi ghi transaction. Khi tích hợp, thay adapter xác thực demo bằng adapter backend có trạng thái session phù hợp `useAuth` và ánh xạ role server tường minh, không giữ mock làm fallback cho login thật. Đợt này không sửa endpoint, API contract hay schema database.
+Backend cần xác thực phiên và kiểm tra role/quyền trên từng API, lấy role từ nguồn tin cậy, từ chối role lạ và lọc dữ liệu ở server. API phục vụ thu phí cần trả thông tin căn hộ tối thiểu; API hồ sơ dân cư và API tài chính phải kiểm tra quyền độc lập. Cần cơ chế session expiry/revocation, đổi mật khẩu an toàn và kiểm tra lại quyền khi ghi transaction. Adapter backend hiện giữ cookie và endpoint sẵn có, bổ sung subscribe/capture để tương thích `useAuth`; không fallback sang mock khi login thật lỗi. Đợt này không sửa endpoint, API contract hay schema database.
