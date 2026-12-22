@@ -1,104 +1,90 @@
 const crypto = require("crypto");
 const pool = require("../config/database");
 const AppError = require("../utils/AppError");
-
-const RELATIONSHIPS = ["Chủ hộ", "Vợ/chồng", "Con", "Cha/mẹ", "Khác"];
+const { validateResidentFields } = require("../utils/residentValidation");
+const { logAction } = require("./auditService");
 
 const SELECT = `
-  SELECT id,
-         household_id AS householdId,
-         full_name AS fullName,
-         DATE_FORMAT(birth_date, '%Y-%m-%d') AS birthDate,
-         COALESCE(national_id, '') AS nationalId,
-         relationship
-  FROM residents
+  SELECT r.id,
+         r.household_id AS householdId,
+         r.full_name AS fullName,
+         DATE_FORMAT(r.birth_date, '%Y-%m-%d') AS birthDate,
+         COALESCE(r.national_id, '') AS nationalId,
+         r.relationship,
+         r.is_residing AS isResiding
+  FROM residents r
 `;
 
-const pad = (n) => String(n).padStart(2, "0");
-
-function todayString() {
-  const n = new Date();
-  return `${n.getFullYear()}-${pad(n.getMonth() + 1)}-${pad(n.getDate())}`;
-}
-
-function isValidDate(s) {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return false;
-  const [y, m, d] = s.split("-").map(Number);
-  const dt = new Date(y, m - 1, d);
-  return dt.getFullYear() === y && dt.getMonth() === m - 1 && dt.getDate() === d;
-}
-
-// Tuổi tính theo ngày sinh đầy đủ
-function calcAge(s) {
-  const [y, m, d] = s.split("-").map(Number);
-  const now = new Date();
-  let age = now.getFullYear() - y;
-  const month = now.getMonth() + 1;
-  if (month < m || (month === m && now.getDate() < d)) age--;
-  return age;
+function formatResident(row) {
+  return {
+    id: row.id,
+    householdId: row.householdId,
+    fullName: row.fullName,
+    birthDate: row.birthDate,
+    nationalId: row.nationalId,
+    relationship: row.relationship,
+    isResiding: Boolean(row.isResiding),
+  };
 }
 
 async function validate(body) {
-  body = body ?? {};
-  const fields = {};
-  const householdId = String(body.householdId ?? "").trim();
-  const fullName = String(body.fullName ?? "").trim();
-  const birthDate = String(body.birthDate ?? "").trim();
-  const nationalId = String(body.nationalId ?? "").trim();
-  const relationship = body.relationship;
+  const input = body ?? {};
+  const householdId = String(input.householdId ?? "").trim();
+  const { fields, values } = validateResidentFields(input);
 
   if (!householdId) {
     fields.householdId = "Hộ gia đình là bắt buộc";
   } else {
-    const [rows] = await pool.query("SELECT 1 FROM households WHERE id = ?", [householdId]);
-    if (!rows.length) fields.householdId = "Hộ gia đình không tồn tại";
-  }
-
-  if (!fullName) fields.fullName = "Họ và tên là bắt buộc";
-
-  if (!isValidDate(birthDate)) {
-    fields.birthDate = "Ngày sinh phải đúng định dạng YYYY-MM-DD";
-  } else if (birthDate > todayString()) {
-    fields.birthDate = "Ngày sinh không được sau hôm nay";
-  } else if (calcAge(birthDate) < 14) {
-    if (nationalId !== "") fields.nationalId = "Người dưới 14 tuổi không nhập số CCCD";
-  } else if (!/^\d{12}$/.test(nationalId)) {
-    fields.nationalId = "Số CCCD phải gồm đúng 12 chữ số";
-  }
-
-  if (!RELATIONSHIPS.includes(relationship)) {
-    fields.relationship = "Quan hệ với chủ hộ không hợp lệ";
+    const [rows] = await pool.query(
+      "SELECT id FROM households WHERE id = ? AND is_active = 1",
+      [householdId]
+    );
+    if (!rows.length) fields.householdId = "Hộ gia đình không tồn tại hoặc đã ngừng hoạt động";
   }
 
   if (Object.keys(fields).length) {
     throw new AppError(422, "Dữ liệu không hợp lệ", fields);
   }
-  return { householdId, fullName, birthDate, nationalId, relationship };
+  return { householdId, ...values };
 }
 
-async function list(householdId) {
+async function list(householdId, { includeMovedOut = true } = {}) {
   const id = String(householdId ?? "").trim();
-  if (!id) {
-    const [rows] = await pool.query(`${SELECT} ORDER BY created_at DESC`);
-    return rows;
+  const conditions = [];
+  const params = [];
+
+  if (id) {
+    conditions.push("r.household_id = ?");
+    params.push(id);
   }
-  const [rows] = await pool.query(
-    `${SELECT} WHERE household_id = ? ORDER BY created_at DESC`,
-    [id]
-  );
-  return rows;
+  if (!includeMovedOut) {
+    conditions.push("r.is_residing = 1");
+  }
+
+  const where = conditions.length ? `WHERE ${conditions.join(" AND ")}` : "";
+  const [rows] = await pool.query(`${SELECT} ${where} ORDER BY r.created_at DESC`, params);
+  return rows.map(formatResident);
 }
 
 async function create(body) {
   const d = await validate(body);
   const id = crypto.randomUUID();
-  await pool.query(
-    `INSERT INTO residents (id, household_id, full_name, birth_date, national_id, relationship)
-     VALUES (?, ?, ?, ?, ?, ?)`,
-    [id, d.householdId, d.fullName, d.birthDate, d.nationalId, d.relationship]
-  );
-  const [rows] = await pool.query(`${SELECT} WHERE id = ?`, [id]);
-  return rows[0];
+  try {
+    await pool.query(
+      `INSERT INTO residents (id, household_id, full_name, birth_date, national_id, relationship, is_residing)
+       VALUES (?, ?, ?, ?, ?, ?, 1)`,
+      [id, d.householdId, d.fullName, d.birthDate, d.nationalId || null, d.relationship]
+    );
+  } catch (err) {
+    if (err.code === "ER_DUP_ENTRY") {
+      throw new AppError(409, "Số CCCD đã tồn tại trong hệ thống.", {
+        nationalId: "Số CCCD đã tồn tại.",
+      });
+    }
+    throw err;
+  }
+  const [rows] = await pool.query(`${SELECT} WHERE r.id = ?`, [id]);
+  return formatResident(rows[0]);
 }
 
 async function update(id, body) {
@@ -106,14 +92,71 @@ async function update(id, body) {
   if (!exists.length) throw new AppError(404, "Không tìm thấy nhân khẩu");
 
   const d = await validate(body);
-  await pool.query(
-    `UPDATE residents
-     SET household_id = ?, full_name = ?, birth_date = ?, national_id = ?, relationship = ?
-     WHERE id = ?`,
-    [d.householdId, d.fullName, d.birthDate, d.nationalId, d.relationship, id]
-  );
-  const [rows] = await pool.query(`${SELECT} WHERE id = ?`, [id]);
-  return rows[0];
+  try {
+    await pool.query(
+      `UPDATE residents
+       SET household_id = ?, full_name = ?, birth_date = ?, national_id = ?, relationship = ?
+       WHERE id = ?`,
+      [d.householdId, d.fullName, d.birthDate, d.nationalId || null, d.relationship, id]
+    );
+  } catch (err) {
+    if (err.code === "ER_DUP_ENTRY") {
+      throw new AppError(409, "Số CCCD đã tồn tại trong hệ thống.", {
+        nationalId: "Số CCCD đã tồn tại.",
+      });
+    }
+    throw err;
+  }
+  const [rows] = await pool.query(`${SELECT} WHERE r.id = ?`, [id]);
+  return formatResident(rows[0]);
 }
 
-module.exports = { list, create, update };
+async function setResiding(id, isResiding, actor) {
+  if (typeof isResiding !== "boolean") {
+    throw new AppError(422, "Trạng thái cư trú không hợp lệ.", {
+      isResiding: "isResiding phải là true hoặc false.",
+    });
+  }
+
+  const conn = await pool.getConnection();
+  try {
+    await conn.beginTransaction();
+    const [existing] = await conn.query(
+      "SELECT id, household_id AS householdId, full_name AS fullName, is_residing AS isResiding FROM residents WHERE id = ? FOR UPDATE",
+      [id]
+    );
+    if (!existing.length) {
+      throw new AppError(404, "Không tìm thấy nhân khẩu.");
+    }
+
+    await conn.query("UPDATE residents SET is_residing = ? WHERE id = ?", [
+      isResiding ? 1 : 0,
+      id,
+    ]);
+
+    if (actor) {
+      await logAction(conn, {
+        actor,
+        action: isResiding ? "RESIDENT_RETURN" : "RESIDENT_MOVE_OUT",
+        entityType: "resident",
+        entityId: id,
+        details: {
+          householdId: existing[0].householdId,
+          fullName: existing[0].fullName,
+          isResiding,
+        },
+      });
+    }
+
+    await conn.commit();
+    const [rows] = await conn.query(`${SELECT} WHERE r.id = ?`, [id]);
+    return formatResident(rows[0]);
+  } catch (err) {
+    await conn.rollback();
+    throw err;
+  } finally {
+    conn.release();
+  }
+}
+
+module.exports = { list, create, update, setResiding };

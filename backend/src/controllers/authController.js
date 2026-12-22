@@ -1,11 +1,20 @@
 const authService = require("../services/authService");
 const asyncHandler = require("../utils/asyncHandler");
+const { normalizeRole } = require("../middlewares/authMiddleware");
+
+function serializeSessionUser(user) {
+  return {
+    username: user.username,
+    name: user.name,
+    role: normalizeRole(user.role),
+  };
+}
 
 exports.login = asyncHandler(async (req, res) => {
   const { username, password } = req.body ?? {};
   const user = await authService.login(username, password);
   req.session.user = user;
-  res.status(200).json({ username: user.username, name: user.name });
+  res.status(200).json(serializeSessionUser(user));
 });
 
 exports.session = (req, res) => {
@@ -13,7 +22,11 @@ exports.session = (req, res) => {
   if (!user) {
     return res.status(401).json({ message: "Chưa đăng nhập hoặc phiên đã hết hạn" });
   }
-  res.status(200).json({ username: user.username, name: user.name });
+  const role = normalizeRole(user.role);
+  if (!role) {
+    return res.status(403).json({ message: "Tài khoản chưa được phân quyền hợp lệ." });
+  }
+  res.status(200).json(serializeSessionUser(user));
 };
 
 exports.logout = (req, res, next) => {

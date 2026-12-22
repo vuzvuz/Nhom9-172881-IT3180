@@ -4,10 +4,13 @@ const session = require("express-session");
 const MySQLStore = require("express-mysql-session")(session);
 
 const pool = require("./config/database");
-const { requireAuth } = require("./middlewares/authMiddleware");
+const { requireRole } = require("./middlewares/authMiddleware");
 const authRoutes = require("./routes/authRoutes");
 const householdRoutes = require("./routes/householdRoutes");
 const residentRoutes = require("./routes/residentRoutes");
+const feeRoutes = require("./routes/feeRoutes");
+const feeSheetRoutes = require("./routes/feeSheetRoutes");
+const chargeRoutes = require("./routes/chargeRoutes");
 
 const app = express();
 
@@ -37,8 +40,11 @@ app.get("/api/health", (req, res) => {
 });
 
 app.use("/api/auth", authRoutes);
-app.use("/api/households", requireAuth, householdRoutes);
-app.use("/api/residents", requireAuth, residentRoutes);
+app.use("/api/households", requireRole("ADMIN", "MANAGER"), householdRoutes);
+app.use("/api/residents", requireRole("ADMIN", "MANAGER"), residentRoutes);
+app.use("/api/fees", requireRole("ADMIN", "TREASURER"), feeRoutes);
+app.use("/api/fee-sheets", requireRole("ADMIN", "TREASURER"), feeSheetRoutes);
+app.use("/api/charges", requireRole("ADMIN", "TREASURER"), chargeRoutes);
 
 app.use((req, res) => {
   res.status(404).json({ message: "Không tìm thấy đường dẫn" });

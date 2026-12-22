@@ -1,16 +1,32 @@
 const bcrypt = require("bcryptjs");
 const pool = require("../config/database");
 const AppError = require("../utils/AppError");
+const { normalizeRole } = require("../middlewares/authMiddleware");
 
 async function login(username, password) {
   const [rows] = await pool.query(
-    "SELECT id, username, name, password_hash FROM accounts WHERE username = ?",
+    "SELECT id, username, name, password_hash, role, is_active AS isActive FROM accounts WHERE username = ?",
     [String(username ?? "").trim()]
   );
   const account = rows[0];
   const ok = account && (await bcrypt.compare(String(password ?? ""), account.password_hash));
   if (!ok) throw new AppError(401, "Tên đăng nhập hoặc mật khẩu không đúng");
-  return { id: account.id, username: account.username, name: account.name };
+
+  if (!account.isActive) {
+    throw new AppError(403, "Tài khoản đã bị khóa. Vui lòng liên hệ quản trị viên.");
+  }
+
+  const role = normalizeRole(account.role);
+  if (!role) {
+    throw new AppError(403, "Tài khoản chưa được phân quyền hợp lệ.");
+  }
+
+  return {
+    id: account.id,
+    username: account.username,
+    name: account.name,
+    role,
+  };
 }
 
 async function changePassword(accountId, body) {
