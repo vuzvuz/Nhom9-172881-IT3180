@@ -1,5 +1,6 @@
-import { feeApi } from './feeApi.js';
+import { feeApi } from './index.js';
 import { searchText } from '../utils/format.js';
+import { authApi } from './index.js';
 
 export const paymentLabels = { paid: 'Đã nộp đủ', partial: 'Đã nộp một phần', unpaid: 'Chưa nộp' };
 const validPeriod = (value) => /^[1-9]\d{3}-(0[1-9]|1[0-2])$/.test(value ?? '');
@@ -75,14 +76,16 @@ export function aggregateReport(db, filters) {
 
 export function filterReportRows(rows, { q = '', status = '' }) {
   const term = searchText(q.trim());
-  return rows.filter((row) => searchText(`${row.apartmentNumber} ${row.headName}`).includes(term)
+  return rows.filter((row) => searchText(`${row.apartmentNumber} ${row.headName ?? ''}`).includes(term)
     && (!status || (status === 'debt' ? row.debt > 0 : row.status === status)));
 }
 
 export const reportApi = {
   async load(filters) {
+    const ensure = authApi.capture('finance');
     validateReportFilters(filters);
     const db = await feeApi.list();
+    ensure();
     const fees = new Map();
     for (const sheet of Object.values(db.sheets)) for (const fee of sheet.fees) fees.set(fee.id, fee);
     return { ...aggregateReport(db, filters), fees: [...fees.values()] };

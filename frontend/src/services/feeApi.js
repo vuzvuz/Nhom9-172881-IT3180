@@ -1,5 +1,7 @@
 import { sampleFees } from '../data/feeDemo.js';
-import { authApi, householdApi } from './mockApi.js';
+import { readDatabase } from './mockApi.js';
+import { authApi } from './authApi.js';
+import { financeView } from './permissions.js';
 import { searchText } from '../utils/format.js';
 
 const key = 'bluemoon-sprint2-fees-v1';
@@ -52,13 +54,20 @@ function sampleDatabase(homes) {
 
 // Đọc, kiểm tra trùng và ghi cùng một transaction, kể cả khi nhiều tab đang mở.
 async function access(fn, write = false) {
-  const homes = await householdApi.list();
+  const ensure = authApi.capture('finance');
+  // Mock đọc snapshot nội bộ sau kiểm tra quyền; không tải API hồ sơ hộ/nhân khẩu.
+  const homes = readDatabase().households;
   return new Promise((resolve, reject) => {
     const open = indexedDB.open(key, 1);
-    open.onupgradeneeded = () => open.result.createObjectStore('fees');
-    open.onerror = () => reject(open.error);
+    let openFailure;
+    open.onupgradeneeded = () => {
+      try { ensure(); open.result.createObjectStore('fees'); }
+      catch (error) { openFailure = error; open.transaction.abort(); }
+    };
+    open.onerror = () => reject(openFailure ?? open.error);
     open.onsuccess = () => {
       const connection = open.result;
+      try { ensure(); } catch (error) { connection.close(); reject(error); return; }
       const tx = connection.transaction('fees', 'readwrite');
       const store = tx.objectStore('fees');
       const request = store.get('data');
@@ -66,8 +75,9 @@ async function access(fn, write = false) {
       let failure;
       request.onsuccess = () => {
         try {
+          ensure();
           const db = request.result ?? sampleDatabase(homes);
-          result = fn(db, homes);
+          result = financeView(fn(db, homes), ensure());
           if (write || !request.result) store.put(db, 'data');
         } catch (error) {
           failure = error;
@@ -75,7 +85,10 @@ async function access(fn, write = false) {
         }
       };
       tx.onabort = () => { connection.close(); reject(failure ?? tx.error); };
-      tx.oncomplete = () => { connection.close(); resolve(result); };
+      tx.oncomplete = () => {
+        connection.close();
+        try { ensure(); resolve(result); } catch (error) { reject(error); }
+      };
     };
   });
 }

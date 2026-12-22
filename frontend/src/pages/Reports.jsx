@@ -8,10 +8,13 @@ import { DataTable, PageHeading } from '../components/Management.jsx';
 import Modal from '../components/Modal.jsx';
 import { useResources } from '../hooks/useResources.js';
 import { filterReportRows, paymentLabels, reportApi, validateReportFilters } from '../services/reportApi.js';
+import { useAuth } from '../hooks/useAuth.js';
+import { can } from '../services/permissions.js';
 
 const defaults = { mode: 'month', period: '2026-10', from: '2026-09', to: '2026-10', feeId: '' };
 
 export default function Reports() {
+  const showHead = can(useAuth(), 'population');
   const [draft, setDraft] = useState(defaults);
   const [applied, setApplied] = useState(defaults);
   const [revision, setRevision] = useState(0);
@@ -72,15 +75,15 @@ export default function Reports() {
         <section className="panel">
           <div className="panel-heading fee-toolbar">
             <div><h2>Danh sách thanh toán theo căn hộ</h2><p>Mỗi dòng là một căn hộ trong một kỳ. Chỉ số số căn hộ ở trên đếm duy nhất trên toàn phạm vi.</p></div>
-            <SearchField value={query} onChange={setQuery} placeholder="Tìm số căn hộ hoặc chủ hộ" />
+            <SearchField value={query} onChange={setQuery} placeholder={showHead ? 'Tìm số căn hộ hoặc chủ hộ' : 'Tìm số căn hộ'} />
             <SelectField id="report-status" label="Thanh toán" value={status} onChange={(event) => setStatus(event.target.value)}>
               <option value="">Tất cả căn hộ</option><option value="debt">Còn nợ</option>
               {Object.entries(paymentLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
             </SelectField>
           </div>
-          {rows.length ? <DataTable label="Báo cáo thanh toán căn hộ" columns={['STT', 'Căn hộ', 'Chủ hộ', 'Diện tích', 'Kỳ thu', 'Phải thu', 'Đã nộp', 'Còn nợ', 'Trạng thái', 'Thao tác']}>
+          {rows.length ? <DataTable label="Báo cáo thanh toán căn hộ" columns={['STT', 'Căn hộ', ...(showHead ? ['Chủ hộ'] : []), 'Diện tích', 'Kỳ thu', 'Phải thu', 'Đã nộp', 'Còn nợ', 'Trạng thái', 'Thao tác']}>
             {rows.map((row, index) => <tr key={row.period + '/' + row.householdId}>
-              <td>{index + 1}</td><th scope="row"><span className="apartment-tag">{row.apartmentNumber}</span></th><td>{row.headName}</td>
+              <td>{index + 1}</td><th scope="row"><span className="apartment-tag">{row.apartmentNumber}</span></th>{showHead && <td>{row.headName}</td>}
               <td>{row.area.toLocaleString('vi-VN')} m²</td><td>{periodLabel(row.period)}</td>
               <td>{money(row.total)}</td><td>{money(row.paid)}</td><td>{money(row.debt)}</td>
               <td><span className={'fee-status' + (row.status === 'paid' ? ' paid' : '')}>{paymentLabels[row.status]}</span></td>
@@ -91,7 +94,7 @@ export default function Reports() {
         </section>
       </>}
     </ResourceState>
-    {detail && <Modal title={`Chi tiết phí căn hộ ${detail.apartmentNumber}`} description={`Kỳ ${periodLabel(detail.period)} · ${detail.headName}`} onClose={() => setDetail(null)}>
+    {detail && <Modal title={`Chi tiết phí căn hộ ${detail.apartmentNumber}`} description={`Kỳ ${periodLabel(detail.period)}${showHead ? ` · ${detail.headName}` : ''}`} onClose={() => setDetail(null)}>
       <div className="modal-form">
         <dl className="fee-detail"><div><dt>Phải thu</dt><dd>{money(detail.total)}</dd></div><div><dt>Đã nộp</dt><dd>{money(detail.paid)}</dd></div><div><dt>Còn nợ</dt><dd>{money(detail.debt)}</dd></div></dl>
         <ul className="report-lines">{detail.lines.map((line) => <li key={line.feeId}><strong>{line.name}</strong><span>{money(line.amount)} · {line.paid ? 'Đã nộp' : 'Chưa nộp'}</span>

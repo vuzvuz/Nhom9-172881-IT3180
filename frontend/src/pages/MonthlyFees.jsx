@@ -8,19 +8,22 @@ import { applicableFees } from '../services/feeApi.js';
 import { feeApi } from '../services/index.js';
 import { demoPeriod } from '../data/feeDemo.js';
 import { formatNumber } from '../utils/format.js';
+import { useAuth } from '../hooks/useAuth.js';
+import { can } from '../services/permissions.js';
 
 const total = (row) => row.lines.reduce((sum, line) => sum + line.amount, 0);
 
 function SheetTable({ sheet, saved }) {
+  const showHead = can(useAuth(), 'population');
   return <section className="panel">
     <div className="panel-heading"><div><h2>{saved ? 'Bảng phí' : 'Xem trước'} · {periodLabel(sheet.period)}</h2>
       <p>{sheet.rows.length} căn hộ · Tổng phải nộp <strong>{money(sheet.rows.reduce((sum, row) => sum + total(row), 0))}</strong></p></div>
       {saved && <Link className="button button--secondary" to={'/thu-phi?ky=' + sheet.period}>Đến thu phí</Link>}
     </div>
-    <DataTable columns={['STT', 'Căn hộ', 'Chủ hộ', 'Diện tích', ...sheet.fees.map((fee) => fee.name), 'Tổng phải nộp', 'Trạng thái']} label="Bảng phí theo căn hộ">
+    <DataTable columns={['STT', 'Căn hộ', ...(showHead ? ['Chủ hộ'] : []), 'Diện tích', ...sheet.fees.map((fee) => fee.name), 'Tổng phải nộp', 'Trạng thái']} label="Bảng phí theo căn hộ">
       {sheet.rows.map((row, index) => <tr key={row.householdId}>
         <td>{index + 1}</td><th scope="row"><span className="apartment-tag">{row.apartmentNumber}</span></th>
-        <td>{row.headName}</td><td>{formatNumber(row.area)} m²</td>
+        {showHead && <td>{row.headName}</td>}<td>{formatNumber(row.area)} m²</td>
         {row.lines.map((line) => <td key={line.feeId}>{money(line.amount)}</td>)}
         <td><strong>{money(total(row))}</strong></td><td><Status paid={row.lines.every((line) => line.receipt)} partial={row.lines.some((line) => line.receipt)} /></td>
       </tr>)}

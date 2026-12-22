@@ -1,20 +1,32 @@
-// Điểm chọn nguồn dữ liệu cho toàn bộ giao diện.
-// Mặc định dùng backend thật; đặt VITE_USE_MOCK=true trong frontend/.env
-// để chạy demo offline bằng dữ liệu giả (localStorage/IndexedDB) như trước.
 import * as backend from './backendApi.js';
 import * as mock from './mockApi.js';
 import { feeApi as mockFeeApi } from './feeApi.js';
-
-export const useMock = import.meta.env?.VITE_USE_MOCK === 'true';
-
-const mockAuthApi = {
-  ...mock.authApi,
-  restore: async () => mock.authApi.session(),
-  logout: async () => mock.authApi.logout(),
+import { residencyApi as mockResidencyApi } from './residencyApi.js';
+import { financeView } from './permissions.js';
+export const useMock = import.meta.env ? import.meta.env.VITE_USE_MOCK === 'true' : true;
+export const authApi = useMock ? mock.authApi : backend.authApi;
+if (useMock) authApi.restore = async () => authApi.session();
+function guarded(api, permission, project = (value) => value) {
+  return Object.fromEntries(Object.entries(api).map(([method, fn]) => [method, async (...args) => {
+    const ensure = authApi.capture(permission);
+    const result = await fn(...args);
+    return project(result, ensure());
+  }]));
+}
+export const householdApi = useMock ? mock.householdApi : guarded(backend.householdApi, 'population');
+export const residentApi = useMock ? mock.residentApi : guarded(backend.residentApi, 'population');
+export const feeApi = useMock ? mockFeeApi : guarded(backend.feeApi, 'finance', financeView);
+export const billingHouseholdApi = useMock ? mock.billingHouseholdApi : {
+  async list() {
+    const db = await feeApi.list();
+    const latest = Object.keys(db.sheets).sort().at(-1);
+    return (db.sheets[latest]?.rows ?? []).map(({ householdId, apartmentNumber, area }) => ({ id: householdId, apartmentNumber, area }));
+  },
 };
-
-export const authApi = useMock ? mockAuthApi : backend.authApi;
-export const householdApi = useMock ? mock.householdApi : backend.householdApi;
-export const residentApi = useMock ? mock.residentApi : backend.residentApi;
-export const feeApi = useMock ? mockFeeApi : backend.feeApi;
-export const { demoCredentials } = mock;
+const unsupportedResidency = async () => {
+  authApi.capture('population')();
+  throw new Error('Chức năng cư trú chưa tích hợp API backend. Vui lòng bật chế độ demo để kiểm tra cư trú Sprint 3.');
+};
+export const residencyApi = useMock ? mockResidencyApi : {
+  list: unsupportedResidency, get: unsupportedResidency, create: unsupportedResidency,
+};

@@ -15,6 +15,16 @@
 .residency-status.active { color: #146047; background: #eaf9f1; }
 .residency-status.expired { color: #52647e; background: #edf0f4; }
 .reason-cell { white-space: normal; min-width: 180px; max-width: 300px; overflow-wrap: anywhere; }
+.navigation-group + .navigation-group { margin-top: 22px; }
+.sidebar-session { padding: 4px 11px 12px; font-size: .875rem; overflow-wrap: anywhere; }
+.sidebar-session small { display: block; color: #adbedc; margin-top: 4px; }
+.population-summary { display: grid; gap: 14px; padding: 20px; }
+.population-summary h2 { font-size: 1.075rem; }
+.population-summary .fee-rates { display: flex; gap: 10px; flex-wrap: wrap; }
+.population-summary .button { justify-self: start; }
+.access-denied { min-height: 300px; gap: 15px; }
+.access-denied h1 { font-size: clamp(1.3rem, 3vw, 1.8rem); }
+.demo-note code { overflow-wrap: anywhere; }
 @media (max-width: 590px) {
   .sprint3-page .fee-toolbar > .field { max-width: none; }
   .sprint3-page .fee-buttons { width: 100%; }

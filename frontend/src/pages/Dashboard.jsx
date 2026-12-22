@@ -1,17 +1,14 @@
-import { Building2, CalendarDays, KeyRound, Maximize, Users } from 'lucide-react';
+import { Banknote, Building2, CalendarDays, KeyRound, Maximize, Users } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { EmptyState, ResourceState } from '../components/Feedback.jsx';
 import HouseholdTable from '../components/HouseholdTable.jsx';
-import { PageHeading } from '../components/Management.jsx';
+import { DataTable, PageHeading } from '../components/Management.jsx';
+import { money, periodLabel } from '../components/FeeControls.jsx';
 import Skyline from '../components/Skyline.jsx';
 import { useResources } from '../hooks/useResources.js';
-import { householdApi, residentApi } from '../services/index.js';
+import { loadFinanceDashboard, loadPopulationDashboard } from '../services/dashboardApi.js';
+import { can, roleLabels } from '../services/permissions.js';
 import { formatNumber, formatToday } from '../utils/format.js';
-
-async function loadDashboard() {
-  const [households, residents] = await Promise.all([householdApi.list(), residentApi.list()]);
-  return { households, residents };
-}
 
 const quickLinks = [
   { href: '/ho-gia-dinh', Icon: Building2, name: 'Hộ gia đình', description: 'Tra cứu và thêm hộ gia đình', tone: 'blue' },
@@ -28,22 +25,12 @@ function MetricCard({ Icon, tone, label, value, unit }) {
   );
 }
 
-export default function Dashboard() {
-  const resources = useResources(loadDashboard);
+function PopulationOverview() {
+  const resources = useResources(loadPopulationDashboard);
   const { data } = resources;
 
   return (
-    <div className="page">
-      <PageHeading title="Tổng quan" description="Theo dõi thông tin quản lý chung cư BlueMoon.">
-        <div className="date-chip"><CalendarDays size={17} /> {formatToday()}</div>
-      </PageHeading>
-      <section className="welcome-panel">
-        <div className="welcome-copy">
-          <h2>Chào mừng đến với BlueMoon</h2>
-          <p>Quản lý hộ gia đình và cập nhật hồ sơ nhân khẩu tại một nơi.</p>
-        </div>
-        <Skyline />
-      </section>
+    <section className="page" aria-label="Tổng quan dân cư">
       <ResourceState {...resources}>
         {data && (
           <>
@@ -51,6 +38,12 @@ export default function Dashboard() {
               <MetricCard Icon={Building2} tone="blue" label="Hộ gia đình" value={data.households.length} />
               <MetricCard Icon={Users} tone="violet" label="Nhân khẩu" value={data.residents.length} />
               <MetricCard Icon={Maximize} tone="teal" label="Tổng diện tích" value={Number(data.households.reduce((sum, item) => sum + item.area, 0).toPrecision(15))} unit="m²" />
+            </section>
+            <section className="panel population-summary" aria-label="Thống kê cư trú">
+              <h2>Thống kê cư trú</h2>
+              <div className="fee-rates">{['Thường trú', 'Tạm trú', 'Tạm vắng'].map((status) =>
+                <span className="residency-status" key={status}>{status}: {data.residents.filter((resident) => resident.residencyStatus === status).length}</span>)}</div>
+              <Link className="button button--secondary" to="/tam-tru-tam-vang">Quản lý tạm trú/tạm vắng</Link>
             </section>
             <div className="dashboard-grid">
               <section className="panel">
@@ -77,6 +70,51 @@ export default function Dashboard() {
           </>
         )}
       </ResourceState>
-    </div>
+    </section>
   );
+}
+
+function FinanceOverview() {
+  const resource = useResources(loadFinanceDashboard);
+  const { apartments = [], report, period } = resource.data ?? {};
+  return <section className="page fee-page" aria-label="Tổng quan thu phí">
+    <ResourceState {...resource}>
+      {resource.data && <>
+        <section className="panel panel-heading">
+          <div><h2>Tổng quan thu phí</h2><p>{period ? `Kỳ gần nhất đã lập: ${periodLabel(period)}` : 'Chưa có bảng phí tháng.'}</p></div>
+          <Link className="button button--secondary" to="/bao-cao"><Banknote size={18} /> Xem báo cáo thu phí</Link>
+        </section>
+        {report && <section className="metrics" aria-label="Thống kê tài chính">
+          {[['Phải thu', report.total], ['Đã thu', report.paid], ['Còn nợ', report.debt]].map(([label, value]) =>
+            <article className="panel metric report-metric" key={label}><div><p>{label}</p><strong>{money(value)}</strong></div></article>)}
+        </section>}
+        <section className="panel">
+          <div className="panel-heading"><div><h2>Căn hộ phục vụ thu phí</h2><p>{apartments.length} căn hộ · Số căn hộ và diện tích để đối chiếu bảng phí.</p></div></div>
+          {apartments.length ? <DataTable columns={['Căn hộ', 'Diện tích']} label="Thông tin căn hộ phục vụ thu phí">
+            {apartments.map((home) => <tr key={home.id}><th scope="row"><span className="apartment-tag">{home.apartmentNumber}</span></th><td>{formatNumber(home.area)} m²</td></tr>)}
+          </DataTable> : <EmptyState title="Chưa có căn hộ" description="Liên hệ Ban quản trị cập nhật danh sách căn hộ." />}
+        </section>
+        <div className="fee-buttons">
+          <Link className="button button--secondary" to="/khoan-thu">Danh mục khoản thu</Link>
+          <Link className="button button--secondary" to="/bang-phi">Lập bảng phí tháng</Link>
+          <Link className="button button--primary" to="/thu-phi">Xác nhận thu phí</Link>
+        </div>
+      </>}
+    </ResourceState>
+  </section>;
+}
+
+export default function Dashboard({ user }) {
+  return <div className="page">
+    <PageHeading title="Tổng quan" description={`Không gian làm việc · ${roleLabels[user.role]}`}>
+      <div className="date-chip"><CalendarDays size={17} /> {formatToday()}</div>
+    </PageHeading>
+    <section className="welcome-panel">
+      <div className="welcome-copy"><h2>Chào mừng, {user.name}</h2>
+        <p>{can(user, 'population') ? 'Theo dõi hộ gia đình, nhân khẩu và tình hình cư trú.' : 'Theo dõi khoản phải thu, thanh toán và công nợ theo căn hộ.'}</p>
+      </div><Skyline />
+    </section>
+    {can(user, 'population') && <PopulationOverview />}
+    {can(user, 'finance') && <FinanceOverview />}
+  </div>;
 }

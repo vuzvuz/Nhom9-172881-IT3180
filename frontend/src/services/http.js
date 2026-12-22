@@ -2,6 +2,7 @@
 // Mặc định gọi cùng origin qua `/api` (Vite proxy chuyển tiếp sang backend),
 // nên cookie phiên `connect.sid` được gửi kèm mà không vướng CORS.
 
+import { authApi } from './backendApi.js';
 const baseUrl = (import.meta.env?.VITE_API_BASE ?? '/api').replace(/\/$/, '');
 
 export const UNAUTHORIZED_EVENT = 'bluemoon:unauthorized';
@@ -15,6 +16,8 @@ export class ApiError extends Error {
 }
 
 export async function request(method, path, body) {
+  const permission = path.startsWith('/auth/') ? null : /^\/(households|residents)(\/|$)/.test(path) ? 'population' : 'finance';
+  const ensure = permission ? authApi.capture(permission) : null;
   let response;
   try {
     response = await fetch(baseUrl + path, {
@@ -27,16 +30,18 @@ export async function request(method, path, body) {
     throw new ApiError(0, 'Không kết nối được máy chủ. Vui lòng kiểm tra backend đã chạy chưa.');
   }
 
-  if (response.status === 204) return null;
+  if (response.status === 204) { ensure?.(); return null; }
   const data = await response.json().catch(() => null);
 
   if (!response.ok) {
     // Phiên hết hạn khi đang thao tác: báo cho App để quay về màn hình đăng nhập.
     if (response.status === 401 && path !== '/auth/login' && path !== '/auth/session') {
+      authApi.invalidate();
       globalThis.dispatchEvent?.(new Event(UNAUTHORIZED_EVENT));
     }
     throw new ApiError(response.status, data?.message || 'Không thể xử lý yêu cầu. Vui lòng thử lại.', data?.fields);
   }
+  ensure?.();
   return data;
 }
 

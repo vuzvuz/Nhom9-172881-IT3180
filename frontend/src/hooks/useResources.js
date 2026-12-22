@@ -9,8 +9,8 @@ export function useResources(load) {
     setState({ data: null, error: '', loading: true });
     load()
       .then((data) => { if (active) setState({ data, error: '', loading: false }); })
-      .catch(() => {
-        if (active) setState({ data: null, error: 'Không thể tải dữ liệu. Vui lòng thử lại.', loading: false });
+      .catch((failure) => {
+        if (active) setState({ data: null, error: failure.message || 'Không thể tải dữ liệu. Vui lòng thử lại.', loading: false });
       });
     return () => { active = false; };
   }, [load, attempt]);

@@ -1,7 +1,8 @@
 import { useEffect, useRef } from 'react';
-import { Banknote, Building2, CalendarDays, ChartNoAxesCombined, KeyRound, LayoutDashboard, List, LogOut, MapPin, Menu, Users, X } from 'lucide-react';
-import { NavLink, Outlet, useLocation } from 'react-router-dom';
+import { Banknote, Building2, CalendarDays, ChartNoAxesCombined, ContactRound, KeyRound, LayoutDashboard, List, LogOut, MapPin, Menu, Users, X } from 'lucide-react';
+import { Link, NavLink, Outlet, useLocation } from 'react-router-dom';
 import Brand from './Brand.jsx';
+import { roleLabels, routeAccess } from '../services/permissions.js';
 
 const mainLinks = [
   { path: '/', label: 'Tổng quan', Icon: LayoutDashboard },
@@ -11,6 +12,7 @@ const mainLinks = [
 ];
 const reportLink = { path: '/bao-cao', label: 'Báo cáo thống kê', Icon: ChartNoAxesCombined };
 const passwordLink = { path: '/doi-mat-khau', label: 'Đổi mật khẩu', Icon: KeyRound };
+const accountLink = { path: '/tai-khoan', label: 'Thông tin tài khoản', Icon: ContactRound };
 const feeLinks = [
   { path: '/khoan-thu', label: 'Danh mục khoản thu', Icon: List },
   { path: '/bang-phi', label: 'Bảng phí tháng', Icon: CalendarDays },
@@ -25,7 +27,14 @@ function NavigationLink({ link: { path, label, Icon }, onClick }) {
   );
 }
 
-function Sidebar({ onLogout, onNavigate, mobile = false }) {
+const groups = [
+  { label: 'QUẢN LÝ', links: mainLinks },
+  { label: 'THU PHÍ', links: feeLinks },
+  { label: 'BÁO CÁO', links: [reportLink] },
+  { label: 'TÀI KHOẢN', links: [accountLink, passwordLink] },
+];
+
+function Sidebar({ user, onLogout, onNavigate, mobile = false }) {
   return (
     <div className="sidebar-content">
       <div className="sidebar-brand">
@@ -33,16 +42,16 @@ function Sidebar({ onLogout, onNavigate, mobile = false }) {
         {mobile && <button className="icon-button sidebar-close" onClick={onNavigate} aria-label="Đóng menu"><X size={22} /></button>}
       </div>
       <nav aria-label="Điều hướng chính">
-        <div className="nav-label">QUẢN LÝ</div>
-        {mainLinks.map((link) => <NavigationLink key={link.path} link={link} onClick={onNavigate} />)}
-        <div className="nav-label nav-label--second">THU PHÍ</div>
-        {feeLinks.map((link) => <NavigationLink key={link.path} link={link} onClick={onNavigate} />)}
-        <div className="nav-label nav-label--second">BÁO CÁO</div>
-        <NavigationLink link={reportLink} onClick={onNavigate} />
-        <div className="nav-label nav-label--second">TÀI KHOẢN</div>
-        <NavigationLink link={passwordLink} onClick={onNavigate} />
+        {groups.map((group) => {
+          const links = group.links.filter((link) => routeAccess(user, link.path) === 'allowed');
+          return links.length > 0 && <div key={group.label} className="navigation-group">
+            <div className="nav-label">{group.label}</div>
+            {links.map((link) => <NavigationLink key={link.path} link={link} onClick={onNavigate} />)}
+          </div>;
+        })}
       </nav>
       <div className="sidebar-bottom">
+        <p className="sidebar-session">{user.name}<small>{roleLabels[user.role] || 'Vai trò chưa hợp lệ'}</small></p>
         <button className="nav-link logout" onClick={onLogout}><LogOut size={19} /> Đăng xuất</button>
       </div>
     </div>
@@ -52,7 +61,7 @@ function Sidebar({ onLogout, onNavigate, mobile = false }) {
 export default function AppLayout({ user, onLogout }) {
   const { pathname } = useLocation();
   const menu = useRef(null);
-  const current = [...mainLinks, ...feeLinks, reportLink, passwordLink].find((item) => item.path === pathname);
+  const current = [...mainLinks, ...feeLinks, reportLink, accountLink, passwordLink].find((item) => item.path === pathname);
   const closeMenu = () => menu.current?.close();
 
   useEffect(() => {
@@ -65,9 +74,9 @@ export default function AppLayout({ user, onLogout }) {
   return (
     <div className="app-shell">
       <a className="skip-link" href="#main-content">Chuyển đến nội dung</a>
-      <aside className="sidebar"><Sidebar onLogout={onLogout} /></aside>
+      <aside className="sidebar"><Sidebar user={user} onLogout={onLogout} /></aside>
       <dialog className="mobile-menu" ref={menu} aria-label="Menu quản trị">
-        <Sidebar onLogout={onLogout} onNavigate={closeMenu} mobile />
+        <Sidebar user={user} onLogout={onLogout} onNavigate={closeMenu} mobile />
       </dialog>
       <div className="app-body">
         <header className="topbar">
@@ -77,10 +86,10 @@ export default function AppLayout({ user, onLogout }) {
             </button>
             <span>Cổng quản trị</span><span className="breadcrumb-divider">/</span><strong>{current?.label}</strong>
           </div>
-          <div className="user-profile">
-            <div className="avatar" aria-hidden="true">QT</div>
-            <div><strong>{user.name}</strong><span>{user.username}</span></div>
-          </div>
+          <Link className="user-profile" to="/tai-khoan" aria-label={`Tài khoản ${user.name}, ${roleLabels[user.role] || 'Vai trò chưa hợp lệ'}`}>
+            <div className="avatar" aria-hidden="true">{user.name.slice(0, 1)}</div>
+            <div><strong>{user.name}</strong><span>{user.username} · {roleLabels[user.role] || 'Vai trò chưa hợp lệ'}</span></div>
+          </Link>
         </header>
         <main className="content" id="main-content" tabIndex={-1}><Outlet /></main>
       </div>

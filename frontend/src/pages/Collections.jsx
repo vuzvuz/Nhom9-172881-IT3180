@@ -9,8 +9,10 @@ import { demoPeriod } from '../data/feeDemo.js';
 import { useResources } from '../hooks/useResources.js';
 import { feeApi } from '../services/index.js';
 import { searchText } from '../utils/format.js';
+import { can } from '../services/permissions.js';
 
 export default function Collections({ user }) {
+  const showHead = can(user, 'population');
   const resource = useResources(feeApi.list);
   const [params] = useSearchParams();
   const [period, setPeriod] = useState(params.get('ky') || demoPeriod);
@@ -23,12 +25,13 @@ export default function Collections({ user }) {
   const sheet = resource.data?.sheets[period];
   const names = new Map(sheet?.fees.map((fee) => [fee.id, fee.name]));
   const term = searchText(query.trim());
-  const items = (sheet?.rows ?? []).filter((row) => searchText(row.apartmentNumber + ' ' + row.headName).includes(term))
+  const items = (sheet?.rows ?? []).filter((row) => searchText(row.apartmentNumber + ' ' + (row.headName ?? '')).includes(term))
     .flatMap((row) => row.lines.filter((line) => !status || status === (line.receipt ? 'paid' : 'unpaid'))
       .map((line) => ({ row, line, name: names.get(line.feeId) })));
 
   async function confirm(event) {
     event.preventDefault();
+    if (busy) return;
     setBusy(true); setError('');
     try {
       const { row, line, name } = selected;
@@ -44,18 +47,18 @@ export default function Collections({ user }) {
     <Feedback type="success">{notice}</Feedback>
     <section className="panel">
       <div className="panel-heading fee-toolbar">
-        <SearchField value={query} onChange={setQuery} placeholder="Tìm căn hộ hoặc chủ hộ" />
+        <SearchField value={query} onChange={setQuery} placeholder={showHead ? 'Tìm căn hộ hoặc chủ hộ' : 'Tìm số căn hộ'} />
         <PeriodField value={period} onChange={(value) => { setPeriod(value); setNotice(''); }} />
         <SelectField id="payment-filter" label="Trạng thái" value={status} onChange={(event) => setStatus(event.target.value)}>
           <option value="">Tất cả trạng thái</option><option value="unpaid">Chưa nộp</option><option value="paid">Đã nộp</option>
         </SelectField>
       </div>
       <ResourceState {...resource}>
-        {items.length ? <DataTable columns={['Căn hộ / Chủ hộ', 'Khoản thu', 'Phải nộp', 'Trạng thái', 'Thông tin thu', 'Thao tác']} label="Các khoản phí của căn hộ">
+        {items.length ? <DataTable columns={[showHead ? 'Căn hộ / Chủ hộ' : 'Căn hộ', 'Khoản thu', 'Phải nộp', 'Trạng thái', 'Thông tin thu', 'Thao tác']} label="Các khoản phí của căn hộ">
           {items.map((item) => {
             const { row, line, name } = item;
             return <tr key={row.householdId + '/' + line.feeId}>
-              <th scope="row"><span className="apartment-tag">{row.apartmentNumber}</span><small>{row.headName}</small></th>
+              <th scope="row"><span className="apartment-tag">{row.apartmentNumber}</span>{showHead && <small>{row.headName}</small>}</th>
               <td>{name}<small>{periodLabel(period)}</small></td><td>{money(line.amount)}</td><td><Status paid={!!line.receipt} /></td>
               <td>{line.receipt ? <>{dateLabel(line.receipt.date)} · {line.receipt.method}<small>{line.receipt.collector}</small></> : '—'}</td>
               <td><button className="button button--secondary" disabled={!!line.receipt} onClick={() => { setSelected(item); setError(''); setNotice(''); }}>{line.receipt ? 'Đã xác nhận' : 'Xác nhận đã thu'}</button></td>
@@ -67,7 +70,7 @@ export default function Collections({ user }) {
     {selected && <Modal title="Xác nhận đã thu" description="Đối chiếu thông tin với số tiền mặt đã nhận." busy={busy} onClose={() => setSelected(null)}>
       <form className="modal-form" onSubmit={confirm}>
         <dl className="fee-detail">
-          {Object.entries({ 'Căn hộ': selected.row.apartmentNumber, 'Chủ hộ': selected.row.headName, 'Khoản thu': selected.name,
+          {Object.entries({ 'Căn hộ': selected.row.apartmentNumber, ...(showHead ? { 'Chủ hộ': selected.row.headName } : {}), 'Khoản thu': selected.name,
             'Kỳ thu': periodLabel(period), 'Số tiền': money(selected.line.amount), 'Trạng thái': 'Chưa nộp',
             'Ngày thu': dateLabel(new Date()), 'Người thu': user.name, 'Phương thức': 'Tiền mặt' }).map(([label, value]) =>
             <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}

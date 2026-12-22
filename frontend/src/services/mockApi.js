@@ -1,14 +1,11 @@
 import { households, residents } from '../data/mockData.js';
-import { validateHousehold, validateLogin, validatePasswordChange, validateResident } from './validation.js';
+import { validateHousehold, validateResident } from './validation.js';
 import { residentStatus } from './residencyLogic.js';
+import { authApi } from './authApi.js';
+export { authApi } from './authApi.js';
 
 const databaseKey = 'bluemoon-sprint1-data-v1';
-const sessionKey = 'bluemoon-sprint1-session';
 const delay = () => new Promise((resolve) => setTimeout(resolve, 220));
-const demoUser = { username: 'admin', name: 'Quản trị viên' };
-
-export const demoCredentials = { username: demoUser.username, password: 'BlueMoon123!' };
-let demoPassword = demoCredentials.password;
 
 class ValidationError extends Error {
   constructor(fields) {
@@ -40,9 +37,11 @@ export function saveDatabase(data) {
 }
 
 // Một lần ghi lưu cả nhân khẩu và hồ sơ cư trú. Các tab dùng chung khóa khi có Web Locks.
-export function updateDatabase(change) {
+export function updateDatabase(change, ensure = authApi.capture('population')) {
   const run = () => {
+    ensure();
     const { data, result } = change(readDatabase());
+    ensure();
     saveDatabase(data);
     return result;
   };
@@ -53,11 +52,15 @@ export function updateDatabase(change) {
 
 export const householdApi = {
   async list() {
+    const ensure = authApi.capture('population');
     await delay();
+    ensure();
     return readDatabase().households;
   },
   async create(values) {
+    const ensure = authApi.capture('population');
     await delay();
+    ensure();
     return updateDatabase((data) => {
       requireValid(validateHousehold(values, data.households));
 
@@ -68,18 +71,22 @@ export const householdApi = {
         headName: values.headName.trim(),
       };
       return { data: { ...data, households: [household, ...data.households] }, result: household };
-    });
+    }, ensure);
   },
 };
 
 export const residentApi = {
   async list() {
+    const ensure = authApi.capture('population');
     await delay();
+    ensure();
     const data = readDatabase();
     return data.residents.map((resident) => ({ ...resident, residencyStatus: residentStatus(resident, data.residencyRecords) }));
   },
   async save(values, id) {
+    const ensure = authApi.capture('population');
     await delay();
+    ensure();
     return updateDatabase((data) => {
       requireValid(validateResident(values, data.households));
 
@@ -101,37 +108,16 @@ export const residentApi = {
         : [resident, ...data.residents];
 
       return { data: { ...data, residents: nextResidents }, result: { ...resident, residencyStatus: residentStatus(resident, data.residencyRecords) } };
-    });
+    }, ensure);
   },
 };
 
-export const authApi = {
-  session() {
-    try {
-      return sessionStorage.getItem(sessionKey) === demoUser.username ? demoUser : null;
-    } catch {
-      return null;
-    }
-  },
-  async login(values) {
+// Nguồn căn hộ tối thiểu cho dashboard tài chính; không gọi API hồ sơ dân cư.
+export const billingHouseholdApi = {
+  async list() {
+    const ensure = authApi.capture('finance');
     await delay();
-    requireValid(validateLogin(values));
-    if (values.username.trim() !== demoUser.username || values.password !== demoPassword) {
-      throw new Error('Tên đăng nhập hoặc mật khẩu không đúng.');
-    }
-    sessionStorage.setItem(sessionKey, demoUser.username);
-    return demoUser;
-  },
-  logout() {
-    sessionStorage.removeItem(sessionKey);
-  },
-  async changePassword(values) {
-    await delay();
-    if (!authApi.session()) throw new Error('Vui lòng đăng nhập lại.');
-    requireValid(validatePasswordChange(values));
-    if (values.currentPassword !== demoPassword) {
-      throw new ValidationError({ currentPassword: 'Mật khẩu hiện tại không đúng.' });
-    }
-    demoPassword = values.newPassword;
+    ensure();
+    return readDatabase().households.map(({ id, apartmentNumber, area }) => ({ id, apartmentNumber, area }));
   },
 };

@@ -8,7 +8,7 @@ import Modal from '../components/Modal.jsx';
 import { relationships } from '../data/mockData.js';
 import { useForm } from '../hooks/useForm.js';
 import { useResources } from '../hooks/useResources.js';
-import { residencyApi } from '../services/residencyApi.js';
+import { residencyApi } from '../services/index.js';
 import { filterResidency, residencyText, residencyTypes, termLabels, validateResidency } from '../services/residencyLogic.js';
 import { dateInputValue } from '../services/validation.js';
 import { formatBirthDate } from '../utils/format.js';

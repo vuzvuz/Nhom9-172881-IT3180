@@ -6,6 +6,15 @@ import { aggregateReport, filterReportRows, validReceipt, validateReportFilters 
 import { buildSheet } from '../src/services/feeApi.js';
 import { authApi, householdApi, readDatabase, residentApi } from '../src/services/mockApi.js';
 import { residencyApi } from '../src/services/residencyApi.js';
+import { createDemoAuth } from '../src/services/authApi.js';
+
+Object.assign(authApi, createDemoAuth({ enabled: true }));
+async function loginAdmin() {
+  const session = new Map();
+  globalThis.sessionStorage = { getItem: (key) => session.get(key) ?? null,
+    setItem: (key, value) => session.set(key, value), removeItem: (key) => session.delete(key) };
+  await authApi.login({ username: 'admin', password: 'BlueMoon123!' });
+}
 
 const db = () => structuredClone({ households, residents });
 const values = (extra = {}) => ({ type: 'temporary', householdId: 'h1', fullName: 'Cư Dân Demo', birthDate: '2020-01-01',
@@ -147,7 +156,7 @@ test('API cư trú lưu bền, nguyên tử khi lỗi ghi; sửa hồ sơ Sprint
   globalThis.localStorage = { getItem: (key) => saved.get(key) ?? null, setItem: (key, value) => {
     if (failWrite) throw new Error('QuotaExceededError'); saved.set(key, value);
   } };
-  globalThis.sessionStorage = { getItem: () => 'admin' };
+  await loginAdmin();
   const first = await residencyApi.create(values({ requestId: 'persist' }));
   assert.equal((await residencyApi.get(first.id)).fullName, 'Cư Dân Demo');
   assert.equal((await residentApi.list()).find((item) => item.id === first.residentId).residencyStatus, 'Tạm trú');
@@ -169,7 +178,7 @@ test('API cư trú lưu bền, nguyên tử khi lỗi ghi; sửa hồ sơ Sprint
 test('Web Locks dùng chung khi hai đăng ký và một cập nhật hộ đến đồng thời', async () => {
   const storage = new Map(); let queue = Promise.resolve(); let lockCalls = 0;
   globalThis.localStorage = { getItem: (key) => storage.get(key) ?? null, setItem: (key, value) => storage.set(key, value) };
-  globalThis.sessionStorage = { getItem: () => 'admin' };
+  await loginAdmin();
   Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { locks: {
     request: (key, run) => {
       assert.equal(key, 'bluemoon-sprint1-data-v1'); lockCalls++;
