@@ -13,13 +13,17 @@ function validate(body) {
   const apartmentNumber = String(body.apartmentNumber ?? "").trim().toUpperCase();
   const headName = String(body.headName ?? "").trim();
   const area = Number(body.area);
-
   if (!apartmentNumber) fields.apartmentNumber = "Số căn hộ là bắt buộc";
+  else if (apartmentNumber.length > 50) fields.apartmentNumber = "Số căn hộ tối đa 50 ký tự";
   if (body.area === "" || body.area == null || !Number.isFinite(area) || area <= 0) {
     fields.area = "Diện tích phải là số lớn hơn 0";
+  } else if (area > 99999999.99) {
+    fields.area = "Diện tích quá lớn";
+  } else if (Math.abs(area * 100 - Math.round(area * 100)) > 1e-6) {
+    fields.area = "Diện tích tối đa 2 chữ số thập phân";
   }
   if (!headName) fields.headName = "Họ tên chủ hộ là bắt buộc";
-
+  else if (headName.length > 150) fields.headName = "Họ tên chủ hộ tối đa 150 ký tự";
   if (Object.keys(fields).length) {
     throw new AppError(422, "Dữ liệu không hợp lệ", fields);
   }

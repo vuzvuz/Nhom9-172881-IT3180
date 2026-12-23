@@ -1,24 +1,46 @@
 const authService = require("../services/authService");
 const asyncHandler = require("../utils/asyncHandler");
+function toUserResponse(user) {
+  const roleMap = {
+    admin: "ADMIN",
+    manager: "MANAGER",
+    treasurer: "TREASURER"
+  };
+  return {
+    id: user.id,
+    username: user.username,
+    name: user.name,
+    role: roleMap[user.role] || null
+  };
+}
 
-exports.login = asyncHandler(async (req, res) => {
+exports.login = asyncHandler(async (req, res, next) => {
   const { username, password } = req.body ?? {};
   const user = await authService.login(username, password);
-  req.session.user = user;
-  res.status(200).json({ username: user.username, name: user.name });
+  req.session.regenerate((err) => {
+    if (err) return next(err);
+    req.session.user = user;
+    req.session.save((err) => {
+      if (err) return next(err);
+      res.status(200).json(toUserResponse(user));
+    });
+  });
 });
 
 exports.session = (req, res) => {
-  const user = req.session && req.session.user;
+  const user = req.session?.user;
   if (!user) {
-    return res.status(401).json({ message: "Chưa đăng nhập hoặc phiên đã hết hạn" });
+    return res.status(401).json({
+      message: "Chưa đăng nhập hoặc phiên đã hết hạn"
+    });
   }
-  res.status(200).json({ username: user.username, name: user.name });
+  res.status(200).json(toUserResponse(user));
 };
 
 exports.logout = (req, res, next) => {
   req.session.destroy((err) => {
     if (err) return next(err);
+
     res.clearCookie("connect.sid");
     res.status(204).end();
   });

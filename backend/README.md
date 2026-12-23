@@ -1,146 +1,298 @@
-# BlueMoon Backend (Sprint 1)
+# BlueMoon Backend
 
-Backend Node.js + Express + MySQL cho hệ thống quản lý chung cư BlueMoon: hộ gia đình, nhân khẩu và đăng nhập.
+Backend Node.js + Express + MySQL cho hệ thống quản lý chung cư BlueMoon. Hệ thống hỗ trợ quản lý hộ gia đình, nhân khẩu, tài khoản nội bộ, xác thực đăng nhập và các nghiệp vụ quản lý chung cư.
 
-## Yêu cầu
+## 1. Yêu cầu môi trường
 
-- Node.js 18 trở lên
-- MySQL 8 (đang chạy ở `localhost:3306`)
-- Git Bash hoặc terminal tương đương
+- Node.js 20.19+ trở lên.
+- MySQL 8.0.16+ (mặc định `localhost:3306`).
+- Git Bash hoặc terminal tương đương.
 
-## Cấu trúc thư mục
+## 2. Cấu trúc thư mục
 
-```
+```text
 backend/
 ├── database/
-│   ├── schema.sql          # Tạo database và các bảng
-│   └── createAccount.js    # Script tạo tài khoản đăng nhập
+│   ├── schema.sql
+│   └── createAccount.js
 ├── src/
-│   ├── config/             # Kết nối MySQL
-│   ├── controllers/        # Nhận request, trả response
-│   ├── services/           # Xử lý nghiệp vụ, validate, truy vấn DB
-│   ├── routes/             # Khai báo API
-│   ├── middlewares/        # Kiểm tra đăng nhập
-│   ├── utils/              # AppError, asyncHandler
-│   ├── app.js              # Cấu hình Express, session, routes
-│   └── server.js           # Điểm khởi chạy
-├── .env                    # Cấu hình cá nhân (KHÔNG commit)
+│   ├── config/
+│   │   └── database.js
+│   ├── controllers/
+│   ├── services/
+│   ├── routes/
+│   ├── middlewares/
+│   ├── utils/
+│   │   ├── AppError.js
+│   │   └── asyncHandler.js
+│   ├── app.js
+│   └── server.js
+├── tests/
+│   ├── accountService.test.js
+│   ├── authService.test.js
+│   ├── householdService.test.js
+│   └── residentService.test.js
+├── .env
 └── package.json
 ```
 
-## Cài đặt và chạy
+## 3. Cài đặt
 
-### 1. Cài thư viện
+Mở terminal tại thư mục dự án:
 
 ```bash
 cd backend
 npm install
 ```
 
-### 2. Tạo database
+## 4. Cấu hình database
 
-Mở MySQL Workbench, mở file `database/schema.sql` và bấm Execute (biểu tượng tia sét).
-Hoặc dùng dòng lệnh:
+Mở MySQL Workbench, chạy file:
+
+```text
+database/schema.sql
+```
+
+Hoặc sử dụng dòng lệnh:
 
 ```bash
 mysql -u root -p < database/schema.sql
 ```
 
-Kiểm tra:
+Kiểm tra database:
 
 ```sql
-USE bluemoon_sprint1;
+USE bluemoon;
 SHOW TABLES;
 ```
 
-Phải thấy 3 bảng: `accounts`, `households`, `residents`. Bảng `sessions` sẽ tự được tạo khi server chạy lần đầu.
+Database sử dụng MySQL với charset `utf8mb4`.
 
-### 3. Tạo file `.env`
+## 5. Cấu hình biến môi trường
 
-Tạo `backend/.env` với nội dung:
+Tạo file `.env` trong thư mục `backend`:
 
-```
+```env
 PORT=5000
 
 DB_HOST=localhost
 DB_USER=root
 DB_PASSWORD=mat_khau_mysql_cua_ban
-DB_NAME=bluemoon_sprint1
+DB_NAME=bluemoon
 
 SESSION_SECRET=mot_chuoi_ngau_nhien_dai
 ```
 
 Lưu ý:
 
-- Mỗi người dùng mật khẩu MySQL của máy mình.
-- Nếu mật khẩu có ký tự `#`, `$` hoặc `\`, bọc trong nháy: `DB_PASSWORD="abc#123"`.
-- Không commit file `.env`.
+- Mỗi máy sử dụng mật khẩu MySQL riêng.
+- Nếu mật khẩu có ký tự đặc biệt như `#`, `$` hoặc `\`, nên đặt trong dấu nháy.
+- Không commit file `.env` lên Git.
+- Không chia sẻ `SESSION_SECRET` hoặc thông tin kết nối database.
 
-### 4. Tạo tài khoản đăng nhập
+## 6. Tạo tài khoản quản trị ban đầu
 
-Mật khẩu phải được băm bằng bcrypt nên không thêm bằng SQL trực tiếp được. Chạy trong thư mục `backend`:
+Sử dụng script tạo tài khoản:
 
 ```bash
 node database/createAccount.js admin 'BlueMoon123!' "Quản trị viên"
 ```
 
-Dùng nháy đơn quanh mật khẩu để Git Bash không hiểu dấu `!` là lệnh. Mỗi người có database local riêng nên ai cũng cần chạy lệnh này một lần.
+Mật khẩu được băm bằng bcrypt trước khi lưu vào database.
 
-### 5. Chạy server
+Lưu ý:
+
+- Đây là tài khoản khởi tạo ban đầu.
+- Thay mật khẩu mẫu bằng mật khẩu riêng khi triển khai.
+- Không tạo tài khoản bằng cách lưu mật khẩu dạng văn bản trực tiếp vào database.
+- Không commit thông tin tài khoản và mật khẩu thực tế.
+
+## 7. Tài khoản và xác thực
+
+Hệ thống hỗ trợ các vai trò tài khoản:
+
+| Role | Ý nghĩa |
+|---|---|
+| `admin` | Quản trị viên |
+| `manager` | Người quản lý |
+| `treasurer` | Thủ quỹ |
+
+Các chức năng quản lý tài khoản:
+
+- Xem danh sách tài khoản.
+- Tìm kiếm tài khoản theo tên đăng nhập hoặc họ tên.
+- Lọc theo vai trò và trạng thái.
+- Tạo tài khoản mới.
+- Kích hoạt hoặc vô hiệu hóa tài khoản.
+- Đặt lại mật khẩu tài khoản.
+
+### Quy tắc bảo mật đăng nhập
+
+- Mật khẩu được băm bằng bcrypt.
+- Sử dụng session để duy trì trạng thái đăng nhập.
+- Người chưa đăng nhập không được truy cập các API yêu cầu xác thực.
+- Tài khoản bị vô hiệu hóa không thể đăng nhập.
+- Khóa tài khoản sau 5 lần nhập sai mật khẩu liên tiếp trong 10 phút.
+- Khi đăng nhập thành công, bộ đếm số lần đăng nhập sai được đặt lại.
+- Khi đặt lại mật khẩu, trạng thái khóa và bộ đếm đăng nhập sai cũng được đặt lại.
+
+## 8. Danh sách API
+
+Các API được tổ chức theo nhóm chức năng:
+
+### Health check
+
+| Method | Endpoint | Mô tả |
+|---|---|---|
+| GET | `/api/health` | Kiểm tra trạng thái backend |
+
+### Authentication
+
+| Method | Endpoint | Mô tả | Đăng nhập |
+|---|---|---|---|
+| POST | `/api/auth/login` | Đăng nhập | Không |
+| GET | `/api/auth/session` | Kiểm tra phiên đăng nhập | Không |
+| POST | `/api/auth/logout` | Đăng xuất | Không |
+| POST | `/api/auth/change-password` | Đổi mật khẩu | Có |
+
+### Account Management
+
+| Method | Endpoint | Mô tả |
+|---|---|---|
+| GET | `/api/accounts` | Danh sách tài khoản |
+| POST | `/api/accounts` | Tạo tài khoản |
+| PATCH | `/api/accounts/:id/status` | Thay đổi trạng thái tài khoản |
+| PATCH | `/api/accounts/:id/reset-password` | Đặt lại mật khẩu |
+
+Các API quản lý tài khoản yêu cầu xác thực và quyền phù hợp theo cấu hình backend.
+
+### Households
+
+| Method | Endpoint | Mô tả |
+|---|---|---|
+| GET | `/api/households` | Danh sách hộ gia đình |
+| POST | `/api/households` | Thêm hộ gia đình |
+
+### Residents
+
+| Method | Endpoint | Mô tả |
+|---|---|---|
+| GET | `/api/residents` | Danh sách nhân khẩu |
+| POST | `/api/residents` | Thêm nhân khẩu |
+| PUT | `/api/residents/:id` | Cập nhật nhân khẩu |
+
+Các API danh sách hỗ trợ tham số tìm kiếm hoặc lọc tương ứng.
+
+## 9. Quy tắc dữ liệu
+
+### Hộ gia đình
+
+- Số căn hộ được loại bỏ khoảng trắng đầu/cuối và chuẩn hóa chữ hoa.
+- Số căn hộ không được trùng.
+- Diện tích phải lớn hơn 0.
+- Diện tích tối đa hai chữ số thập phân.
+
+### Nhân khẩu
+
+- Ngày sinh phải đúng định dạng `YYYY-MM-DD`.
+- Ngày sinh không được nằm trong tương lai.
+- CCCD nếu nhập phải gồm 12 chữ số.
+- Quan hệ với chủ hộ thuộc một trong các giá trị:
+  - `Chủ hộ`
+  - `Vợ/chồng`
+  - `Con`
+  - `Cha/mẹ`
+  - `Khác`
+
+### Tài khoản
+
+- Tên đăng nhập không được trùng.
+- Mật khẩu khi tạo hoặc đặt lại phải có ít nhất 8 ký tự.
+- Vai trò phải thuộc danh sách role hợp lệ.
+- Không cho phép tài khoản tự vô hiệu hóa chính mình.
+
+## 10. Định dạng phản hồi lỗi
+
+Backend sử dụng định dạng lỗi thống nhất:
+
+```json
+{
+  "message": "Dữ liệu không hợp lệ",
+  "fields": {
+    "username": "Tên đăng nhập là bắt buộc"
+  }
+}
+```
+
+| HTTP Status | Ý nghĩa |
+|---|---|
+| 200 | Thành công |
+| 201 | Tạo dữ liệu thành công |
+| 204 | Thành công, không có nội dung trả về |
+| 401 | Chưa đăng nhập hoặc thông tin đăng nhập không hợp lệ |
+| 403 | Không có quyền thực hiện |
+| 404 | Không tìm thấy dữ liệu |
+| 409 | Dữ liệu bị trùng |
+| 422 | Dữ liệu đầu vào không hợp lệ |
+| 500 | Lỗi máy chủ |
+
+## 11. Chạy unit test
+
+Sử dụng Node.js built-in test runner:
+
+```bash
+npm test
+```
+
+Các nhóm kiểm thử hiện tại:
+
+- `accountService`: kiểm tra nghiệp vụ quản lý tài khoản.
+- `authService`: kiểm tra đăng nhập, đổi mật khẩu và cơ chế khóa tài khoản.
+- `householdService`: kiểm tra nghiệp vụ hộ gia đình.
+- `residentService`: kiểm tra nghiệp vụ nhân khẩu.
+
+Test sử dụng `node:test` và `node:assert/strict`.
+
+## 12. Chạy backend
+
+Chạy server ở chế độ phát triển:
 
 ```bash
 npm run dev
 ```
 
-Kết quả đúng:
+Kết quả mong đợi:
 
-```
+```text
 MySQL connected successfully!
 Server running at http://localhost:5000
 ```
 
-Kiểm tra nhanh: mở `http://localhost:5000/api/health`.
+Kiểm tra:
 
-## Danh sách API
+```text
+http://localhost:5000/api/health
+```
 
-| Method | Đường dẫn | Mô tả | Thành công | Đăng nhập |
-|---|---|---|---|---|
-| GET | `/api/health` | Kiểm tra server | 200 | Không |
-| POST | `/api/auth/login` | Đăng nhập (`username`, `password`) | 200 | Không |
-| GET | `/api/auth/session` | Lấy phiên hiện tại | 200 / 401 | Không |
-| POST | `/api/auth/logout` | Đăng xuất | 204 | Không |
-| POST | `/api/auth/change-password` | Đổi mật khẩu | 204 | Có |
-| GET | `/api/households` | Danh sách hộ, hỗ trợ `?q=` | 200 | Có |
-| POST | `/api/households` | Thêm hộ | 201 | Có |
-| GET | `/api/residents` | Danh sách nhân khẩu, hỗ trợ `?householdId=` | 200 | Có |
-| POST | `/api/residents` | Thêm nhân khẩu | 201 | Có |
-| PUT | `/api/residents/:id` | Sửa nhân khẩu | 200 | Có |
+## 13. Kết nối Frontend
 
-### Mã lỗi
+- Backend: `http://localhost:5000`
+- Frontend: `http://localhost:5173`
 
-| Mã | Ý nghĩa |
-|---|---|
-| 401 | Chưa đăng nhập, phiên hết hạn hoặc sai thông tin đăng nhập |
-| 404 | Không tìm thấy hồ sơ |
-| 409 | Số căn hộ đã tồn tại |
-| 422 | Dữ liệu không hợp lệ |
+CORS được cấu hình cho frontend.
 
-Định dạng lỗi: `{ "message": "...", "fields": { "tenTruong": "..." } }`
+Khi gọi API sử dụng session từ frontend, cần bật gửi cookie:
 
-### Quy tắc dữ liệu chính
+```javascript
+fetch("http://localhost:5000/api/households", {
+  method: "GET",
+  credentials: "include"
+});
+```
 
-- `apartmentNumber`: bỏ khoảng trắng đầu/cuối, chuyển chữ hoa, không trùng.
-- `area`: số lớn hơn 0.
-- `birthDate`: định dạng `YYYY-MM-DD`, không sau hôm nay.
-- `nationalId`: đúng 12 chữ số; người dưới 14 tuổi phải để chuỗi rỗng.
-- `relationship`: một trong `Chủ hộ`, `Vợ/chồng`, `Con`, `Cha/mẹ`, `Khác`.
+Nếu không gửi cookie session, API yêu cầu đăng nhập có thể trả về `401 Unauthorized`.
 
-## Kết nối từ Frontend
-
-- Backend: `http://localhost:5000`, Frontend: `http://localhost:5173` (CORS đã cấu hình cho địa chỉ này).
-- Mọi `fetch` phải có `credentials: "include"`, nếu không cookie phiên không được gửi và API trả 401.
-
-## Test bằng curl
+## 14. Kiểm tra API bằng curl
 
 Đăng nhập và lưu cookie:
 
@@ -150,36 +302,38 @@ curl -c cookies.txt -X POST http://localhost:5000/api/auth/login \
   -d '{"username":"admin","password":"BlueMoon123!"}'
 ```
 
-Gọi API cần đăng nhập:
+Gọi API yêu cầu đăng nhập:
 
 ```bash
 curl -b cookies.txt http://localhost:5000/api/households
 ```
 
-**Tiếng Việt có dấu:** Git Bash trên Windows gửi sai mã hóa khi gõ trực tiếp trong lệnh curl (dấu bị đổi thành `?`). Hãy lưu body vào file JSON UTF-8 rồi gửi:
+Đăng xuất:
 
 ```bash
-curl -b cookies.txt -X POST http://localhost:5000/api/households \
-  -H "Content-Type: application/json; charset=utf-8" \
-  --data-binary @h.json
+curl -b cookies.txt -X POST http://localhost:5000/api/auth/logout
 ```
 
-Đây là lỗi của terminal, frontend dùng `fetch` thì không bị. Không commit `cookies.txt` và các file JSON test.
+Lưu ý: Không commit `cookies.txt` hoặc các file JSON chứa dữ liệu kiểm thử.
 
-## Xử lý lỗi thường gặp
+## 15. Xử lý lỗi thường gặp
 
 | Lỗi | Nguyên nhân và cách xử lý |
 |---|---|
-| `Access denied for user 'root'` | Sai `DB_PASSWORD`. Mật khẩu có `#` phải bọc nháy trong `.env`. |
-| `Unknown database 'bluemoon_sprint1'` | Chưa chạy `schema.sql`. |
-| `ECONNREFUSED` | MySQL chưa bật. |
-| `injected env (0)` | `.env` trống hoặc chưa lưu. |
-| `pool.query is not a function` | `src/config/database.js` trống, chưa lưu hoặc thiếu `module.exports = pool;`. |
-| `Missing script: "dev"` | Chưa có mục `scripts` trong `package.json`. |
-| `Duplicate entry 'admin'` | Tài khoản đã tồn tại, không cần tạo lại. |
-| API trả 401 dù đã đăng nhập | Thiếu `-b cookies.txt` (curl) hoặc `credentials: "include"` (fetch). |
+| `Access denied for user 'root'` | Kiểm tra tài khoản và mật khẩu MySQL trong `.env`. |
+| `Unknown database` | Chưa chạy `database/schema.sql`. |
+| `ECONNREFUSED` | MySQL chưa được khởi động hoặc sai cổng kết nối. |
+| `pool.query is not a function` | Kiểm tra `src/config/database.js` và export pool. |
+| `Missing script: "dev"` | Kiểm tra mục `scripts` trong `package.json`. |
+| `Duplicate entry` | Dữ liệu có giá trị bị trùng, ví dụ tên đăng nhập hoặc số căn hộ. |
+| API trả về `401` | Kiểm tra trạng thái đăng nhập và cookie session. |
+| API trả về `403` | Tài khoản không có quyền thực hiện thao tác hoặc đang bị vô hiệu hóa. |
 
-## Ghi chú
+## 16. Lưu ý khi phát triển
 
-- `npm audit` có thể báo cảnh báo trong `nodemon` và `express-mysql-session`. Với môi trường phát triển local có thể bỏ qua, không chạy `npm audit fix --force`.
-- Không bao giờ commit `.env` và `node_modules`.
+- Không commit `.env`, `node_modules` và dữ liệu nhạy cảm.
+- Không lưu mật khẩu dạng văn bản trực tiếp.
+- Không ghi mật khẩu hoặc password hash vào log.
+- Sử dụng unit test trước khi tích hợp hoặc thay đổi nghiệp vụ.
+- Các thay đổi database cần được cập nhật đồng bộ với backend.
+- Không tự ý chạy `npm audit fix --force` nếu chưa đánh giá ảnh hưởng đến phiên bản dependency.

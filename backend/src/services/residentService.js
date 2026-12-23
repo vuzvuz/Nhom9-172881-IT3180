@@ -55,15 +55,20 @@ async function validate(body) {
   }
 
   if (!fullName) fields.fullName = "Họ và tên là bắt buộc";
+  else if (fullName.length > 150) {
+    fields.fullName = "Họ và tên tối đa 150 ký tự";
+  }
 
   if (!isValidDate(birthDate)) {
     fields.birthDate = "Ngày sinh phải đúng định dạng YYYY-MM-DD";
   } else if (birthDate > todayString()) {
     fields.birthDate = "Ngày sinh không được sau hôm nay";
-  } else if (calcAge(birthDate) < 14) {
-    if (nationalId !== "") fields.nationalId = "Người dưới 14 tuổi không nhập số CCCD";
-  } else if (!/^\d{12}$/.test(nationalId)) {
+  }
+
+  if (nationalId && !/^\d{12}$/.test(nationalId)) {
     fields.nationalId = "Số CCCD phải gồm đúng 12 chữ số";
+  } else if (isValidDate(birthDate) && !nationalId && calcAge(birthDate) >= 14) {
+    fields.nationalId = "Người từ 14 tuổi phải có CCCD";
   }
 
   if (!RELATIONSHIPS.includes(relationship)) {
