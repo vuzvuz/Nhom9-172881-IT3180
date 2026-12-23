@@ -13,7 +13,9 @@ function withMockedPool(mockPool) {
     exports: mockPool,
   };
 
-  delete require.cache[path.resolve(__dirname, "../src/services/residentService.js")];
+  delete require.cache[
+    path.resolve(__dirname, "../src/services/residentService.js")
+  ];
 }
 
 function isoDate(date) {
@@ -27,7 +29,11 @@ function isoDate(date) {
 function dateYearsAgo(years, extraDays = 0) {
   const now = new Date();
   const date = new Date(now.getFullYear() - years, now.getMonth(), 1);
-  const lastDay = new Date(date.getFullYear(), date.getMonth() + 1, 0).getDate();
+  const lastDay = new Date(
+    date.getFullYear(),
+    date.getMonth() + 1,
+    0
+  ).getDate();
 
   date.setDate(Math.min(now.getDate(), lastDay));
   date.setDate(date.getDate() + extraDays);
@@ -51,6 +57,10 @@ function createPool(onInsert) {
     async query(sql, params) {
       if (sql.includes("SELECT 1 FROM households")) {
         return [[{ 1: 1 }]];
+      }
+
+      if (sql.includes("SELECT id FROM residents WHERE national_id = ?")) {
+        return [[]];
       }
 
       if (sql.includes("INSERT INTO residents")) {
@@ -115,6 +125,10 @@ test("residentService.create inserts valid resident data", async () => {
         return [[{ 1: 1 }]];
       }
 
+      if (sql.includes("SELECT id FROM residents WHERE national_id = ?")) {
+        return [[]];
+      }
+
       if (sql.includes("INSERT INTO residents")) {
         insertedParams = params;
         return [{ affectedRows: 1 }];
@@ -176,7 +190,7 @@ test("residentService.create applies the national ID rule by age", async (t) => 
         nationalId: "",
         relationship: "Con",
       },
-      "",
+      null,
     ],
     [
       "under 14 with a valid 12-digit national ID",
@@ -194,7 +208,7 @@ test("residentService.create applies the national ID rule by age", async (t) => 
         nationalId: "",
         relationship: "Con",
       },
-      "",
+      null,
     ],
     [
       "age 14 or over with a valid national ID",
@@ -366,6 +380,10 @@ test("residentService.update updates an existing resident", async () => {
         return [[{ 1: 1 }]];
       }
 
+      if (sql.includes("SELECT id FROM residents WHERE national_id = ?")) {
+        return [[]];
+      }
+
       if (sql.includes("UPDATE residents")) {
         updateParams = params;
         return [{ affectedRows: 1 }];
@@ -419,5 +437,211 @@ test("residentService.update rejects invalid data with 422 and does not run UPDA
       validResident({ nationalId: "123" })
     ),
     (err) => err.status === 422 && Boolean(err.fields?.nationalId)
+  );
+});
+
+test("residentService.create rejects duplicate national ID with 409", async () => {
+  let inserted = false;
+
+  const pool = {
+    async query(sql) {
+      if (sql.includes("SELECT 1 FROM households")) {
+        return [[{ 1: 1 }]];
+      }
+
+      if (sql.includes("SELECT id FROM residents WHERE national_id = ?")) {
+        return [[{ id: "existing-resident" }]];
+      }
+
+      if (sql.includes("INSERT INTO residents")) {
+        inserted = true;
+        return [{ affectedRows: 1 }];
+      }
+
+      throw new Error(`Unexpected SQL: ${sql}`);
+    },
+  };
+
+  withMockedPool(pool);
+  const residentService = require("../src/services/residentService");
+
+  await assert.rejects(
+    () => residentService.create(validResident()),
+    (err) => err.status === 409 && Boolean(err.fields?.nationalId)
+  );
+
+  assert.equal(inserted, false);
+});
+
+test("residentService.update allows keeping its own national ID", async () => {
+  let updateParams;
+
+  const pool = {
+    async query(sql, params) {
+      if (sql.includes("SELECT 1 FROM residents WHERE id = ?")) {
+        return [[{ 1: 1 }]];
+      }
+
+      if (sql.includes("SELECT 1 FROM households")) {
+        return [[{ 1: 1 }]];
+      }
+
+      if (sql.includes("SELECT id FROM residents WHERE national_id = ?")) {
+        assert.deepEqual(params, ["012345678901", "r-1"]);
+        return [[]];
+      }
+
+      if (sql.includes("UPDATE residents")) {
+        updateParams = params;
+        return [{ affectedRows: 1 }];
+      }
+
+      if (sql.includes("WHERE id = ?")) {
+        return [[{ id: params[0] }]];
+      }
+
+      throw new Error(`Unexpected SQL: ${sql}`);
+    },
+  };
+
+  withMockedPool(pool);
+  const residentService = require("../src/services/residentService");
+
+  await residentService.update("r-1", validResident());
+
+  assert.ok(updateParams);
+  assert.equal(updateParams[3], "012345678901");
+});
+
+test("residentService.update rejects another resident's national ID with 409", async () => {
+  const pool = {
+    async query(sql) {
+      if (sql.includes("SELECT 1 FROM residents WHERE id = ?")) {
+        return [[{ 1: 1 }]];
+      }
+
+      if (sql.includes("SELECT 1 FROM households")) {
+        return [[{ 1: 1 }]];
+      }
+
+      if (sql.includes("SELECT id FROM residents WHERE national_id = ?")) {
+        return [[{ id: "another-resident" }]];
+      }
+
+      throw new Error(`Unexpected SQL: ${sql}`);
+    },
+  };
+
+  withMockedPool(pool);
+  const residentService = require("../src/services/residentService");
+
+  await assert.rejects(
+    () => residentService.update("r-1", validResident()),
+    (err) => err.status === 409 && Boolean(err.fields?.nationalId)
+  );
+});
+
+test("residentService.create converts national ID race condition to 409", async () => {
+  const pool = {
+    async query(sql) {
+      if (sql.includes("SELECT 1 FROM households")) {
+        return [[{ 1: 1 }]];
+      }
+
+      if (sql.includes("SELECT id FROM residents WHERE national_id = ?")) {
+        return [[]];
+      }
+
+      if (sql.includes("INSERT INTO residents")) {
+        const error = new Error(
+          "Duplicate entry '012345678901' for key 'residents.national_id'"
+        );
+        error.code = "ER_DUP_ENTRY";
+        error.sqlMessage = error.message;
+        throw error;
+      }
+
+      throw new Error(`Unexpected SQL: ${sql}`);
+    },
+  };
+
+  withMockedPool(pool);
+  const residentService = require("../src/services/residentService");
+
+  await assert.rejects(
+    () => residentService.create(validResident()),
+    (err) => err.status === 409 && Boolean(err.fields?.nationalId)
+  );
+});
+
+test("residentService.update converts national ID race condition to 409", async () => {
+  const pool = {
+    async query(sql) {
+      if (sql.includes("SELECT 1 FROM residents WHERE id = ?")) {
+        return [[{ 1: 1 }]];
+      }
+
+      if (sql.includes("SELECT 1 FROM households")) {
+        return [[{ 1: 1 }]];
+      }
+
+      if (sql.includes("SELECT id FROM residents WHERE national_id = ?")) {
+        return [[]];
+      }
+
+      if (sql.includes("UPDATE residents")) {
+        const error = new Error(
+          "Duplicate entry '012345678901' for key 'residents.national_id'"
+        );
+        error.code = "ER_DUP_ENTRY";
+        error.sqlMessage = error.message;
+        throw error;
+      }
+
+      throw new Error(`Unexpected SQL: ${sql}`);
+    },
+  };
+
+  withMockedPool(pool);
+  const residentService = require("../src/services/residentService");
+
+  await assert.rejects(
+    () => residentService.update("r-1", validResident()),
+    (err) => err.status === 409 && Boolean(err.fields?.nationalId)
+  );
+});
+
+test("residentService.create does not mistake duplicate primary key for duplicate national ID", async () => {
+  const pool = {
+    async query(sql) {
+      if (sql.includes("SELECT 1 FROM households")) {
+        return [[{ 1: 1 }]];
+      }
+
+      if (sql.includes("SELECT id FROM residents WHERE national_id = ?")) {
+        return [[]];
+      }
+
+      if (sql.includes("INSERT INTO residents")) {
+        const error = new Error(
+          "Duplicate entry 'some-id' for key 'residents.PRIMARY'"
+        );
+        error.code = "ER_DUP_ENTRY";
+        error.sqlMessage = error.message;
+        throw error;
+      }
+
+      throw new Error(`Unexpected SQL: ${sql}`);
+    },
+  };
+
+  withMockedPool(pool);
+  const residentService = require("../src/services/residentService");
+
+  await assert.rejects(
+    () => residentService.create(validResident()),
+    (err) =>
+      err.code === "ER_DUP_ENTRY" &&
+      err.status !== 409
   );
 });

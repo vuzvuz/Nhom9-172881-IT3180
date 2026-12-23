@@ -1,3 +1,4 @@
+
 # BlueMoon Backend
 
 Backend Node.js + Express + MySQL cho hệ thống quản lý chung cư BlueMoon. Hệ thống hỗ trợ quản lý hộ gia đình, nhân khẩu, tài khoản nội bộ, xác thực đăng nhập và các nghiệp vụ quản lý chung cư.
@@ -95,7 +96,7 @@ Lưu ý:
 Sử dụng script tạo tài khoản:
 
 ```bash
-node database/createAccount.js admin 'BlueMoon123!' "Quản trị viên"
+node database/createAccount.js admin 'BlueMoon123!' "Quản trị viên" admin
 ```
 
 Mật khẩu được băm bằng bcrypt trước khi lưu vào database.
@@ -132,13 +133,14 @@ Các chức năng quản lý tài khoản:
 - Sử dụng session để duy trì trạng thái đăng nhập.
 - Người chưa đăng nhập không được truy cập các API yêu cầu xác thực.
 - Tài khoản bị vô hiệu hóa không thể đăng nhập.
-- Khóa tài khoản sau 5 lần nhập sai mật khẩu liên tiếp trong 10 phút.
-- Khi đăng nhập thành công, bộ đếm số lần đăng nhập sai được đặt lại.
+- Khóa tài khoản khi đạt 5 lần nhập sai mật khẩu liên tiếp.
+- Thời gian khóa tài khoản là 10 phút.
+- Khi đăng nhập thành công hoặc hết thời gian khóa, bộ đếm số lần đăng nhập sai được đặt lại.
 - Khi đặt lại mật khẩu, trạng thái khóa và bộ đếm đăng nhập sai cũng được đặt lại.
 
 ## 8. Danh sách API
 
-Các API được tổ chức theo nhóm chức năng:
+Các API được tổ chức theo nhóm chức năng.
 
 ### Health check
 
@@ -148,25 +150,78 @@ Các API được tổ chức theo nhóm chức năng:
 
 ### Authentication
 
-| Method | Endpoint | Mô tả | Đăng nhập |
+Base URL: `/api/auth`
+
+| Method | Endpoint | Mô tả | Xác thực |
 |---|---|---|---|
 | POST | `/api/auth/login` | Đăng nhập | Không |
-| GET | `/api/auth/session` | Kiểm tra phiên đăng nhập | Không |
-| POST | `/api/auth/logout` | Đăng xuất | Không |
+| GET | `/api/auth/session` | Lấy thông tin phiên đăng nhập hiện tại | Không |
+| POST | `/api/auth/logout` | Đăng xuất | Có |
 | POST | `/api/auth/change-password` | Đổi mật khẩu | Có |
 
 ### Account Management
 
+Base URL: `/api/accounts`
+
+**Tất cả endpoint trong nhóm này đều yêu cầu đăng nhập bằng tài khoản có role `admin`.**
+
 | Method | Endpoint | Mô tả |
 |---|---|---|
-| GET | `/api/accounts` | Danh sách tài khoản |
+| GET | `/api/accounts` | Lấy danh sách tài khoản |
 | POST | `/api/accounts` | Tạo tài khoản |
-| PATCH | `/api/accounts/:id/status` | Thay đổi trạng thái tài khoản |
-| PATCH | `/api/accounts/:id/reset-password` | Đặt lại mật khẩu |
+| PATCH | `/api/accounts/:id/status` | Kích hoạt hoặc vô hiệu hóa tài khoản |
+| PATCH | `/api/accounts/:id/password` | Đặt lại mật khẩu tài khoản |
 
-Các API quản lý tài khoản yêu cầu xác thực và quyền phù hợp theo cấu hình backend.
+**Lưu ý:**
+
+- `PATCH /api/accounts/:id/password` là endpoint đặt lại mật khẩu do admin thực hiện.
+- `POST /api/auth/change-password` là endpoint để người dùng đã đăng nhập tự đổi mật khẩu.
+- Hai chức năng này khác nhau và không được nhầm lẫn.
+
+### Request Body
+
+#### 1. Đổi mật khẩu cá nhân
+
+**Endpoint:** `POST /api/auth/change-password`
+
+**Request body:**
+
+```json
+{
+  "currentPassword": "OldPassword123",
+  "newPassword": "NewPassword123",
+  "confirmPassword": "NewPassword123"
+}
+```
+
+- Yêu cầu người dùng đã đăng nhập.
+- Mật khẩu mới phải có ít nhất 8 ký tự.
+- Mật khẩu mới phải khác mật khẩu hiện tại.
+- Mật khẩu xác nhận phải trùng mật khẩu mới.
+- Thành công trả về `204 No Content`.
+
+#### 2. Admin đặt lại mật khẩu
+
+**Endpoint:** `PATCH /api/accounts/:id/password`
+
+**Request body:**
+
+```json
+{
+  "newPassword": "NewPassword123",
+  "confirmPassword": "NewPassword123"
+}
+```
+
+- Chỉ tài khoản có role `admin` được thực hiện.
+- Mật khẩu mới phải có ít nhất 8 ký tự.
+- Mật khẩu xác nhận phải trùng mật khẩu mới.
+- Sau khi đặt lại mật khẩu, hệ thống reset số lần đăng nhập sai và trạng thái khóa tài khoản.
+- Thành công trả về `204 No Content`.
 
 ### Households
+
+**Các endpoint trong nhóm này yêu cầu đăng nhập bằng tài khoản có role `admin` hoặc `manager`.**
 
 | Method | Endpoint | Mô tả |
 |---|---|---|
@@ -174,6 +229,8 @@ Các API quản lý tài khoản yêu cầu xác thực và quyền phù hợp t
 | POST | `/api/households` | Thêm hộ gia đình |
 
 ### Residents
+
+**Các endpoint trong nhóm này yêu cầu đăng nhập bằng tài khoản có role `admin` hoặc `manager`.**
 
 | Method | Endpoint | Mô tả |
 |---|---|---|
@@ -196,7 +253,10 @@ Các API danh sách hỗ trợ tham số tìm kiếm hoặc lọc tương ứng.
 
 - Ngày sinh phải đúng định dạng `YYYY-MM-DD`.
 - Ngày sinh không được nằm trong tương lai.
-- CCCD nếu nhập phải gồm 12 chữ số.
+- Người từ đủ 14 tuổi trở lên bắt buộc phải có CCCD.
+- Người dưới 14 tuổi có thể không có CCCD.
+- Nếu có CCCD, giá trị phải gồm đúng 12 chữ số.
+- CCCD không được trùng với nhân khẩu khác.
 - Quan hệ với chủ hộ thuộc một trong các giá trị:
   - `Chủ hộ`
   - `Vợ/chồng`
@@ -234,6 +294,7 @@ Backend sử dụng định dạng lỗi thống nhất:
 | 404 | Không tìm thấy dữ liệu |
 | 409 | Dữ liệu bị trùng |
 | 422 | Dữ liệu đầu vào không hợp lệ |
+| 423 | Tài khoản đang bị khóa tạm thời |
 | 500 | Lỗi máy chủ |
 
 ## 11. Chạy unit test
@@ -327,7 +388,8 @@ Lưu ý: Không commit `cookies.txt` hoặc các file JSON chứa dữ liệu ki
 | `Missing script: "dev"` | Kiểm tra mục `scripts` trong `package.json`. |
 | `Duplicate entry` | Dữ liệu có giá trị bị trùng, ví dụ tên đăng nhập hoặc số căn hộ. |
 | API trả về `401` | Kiểm tra trạng thái đăng nhập và cookie session. |
-| API trả về `403` | Tài khoản không có quyền thực hiện thao tác hoặc đang bị vô hiệu hóa. |
+| API trả về `403` | Tài khoản không có quyền thực hiện thao tác hoặc không đủ quyền truy cập. |
+| API trả về `423` | Tài khoản đang bị khóa tạm thời do nhập sai mật khẩu nhiều lần. |
 
 ## 16. Lưu ý khi phát triển
 
