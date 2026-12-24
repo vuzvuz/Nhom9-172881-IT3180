@@ -3,6 +3,8 @@ import * as mock from './mockApi.js';
 import { feeApi as mockFeeApi } from './feeApi.js';
 import { residencyApi as mockResidencyApi } from './residencyApi.js';
 import { financeView } from './permissions.js';
+import { demoPeriod } from '../data/feeDemo.js';
+import { currentPeriod } from '../utils/format.js';
 export const useMock = import.meta.env ? import.meta.env.VITE_USE_MOCK === 'true' : true;
 export const authApi = useMock ? mock.authApi : backend.authApi;
 if (useMock) authApi.restore = async () => authApi.session();
@@ -23,10 +25,6 @@ export const billingHouseholdApi = useMock ? mock.billingHouseholdApi : {
     return (db.sheets[latest]?.rows ?? []).map(({ householdId, apartmentNumber, area }) => ({ id: householdId, apartmentNumber, area }));
   },
 };
-const unsupportedResidency = async () => {
-  authApi.capture('population')();
-  throw new Error('Chức năng cư trú chưa tích hợp API backend. Vui lòng bật chế độ demo để kiểm tra cư trú Sprint 3.');
-};
-export const residencyApi = useMock ? mockResidencyApi : {
-  list: unsupportedResidency, get: unsupportedResidency, create: unsupportedResidency,
-};
+export const residencyApi = useMock ? mockResidencyApi : guarded(backend.residencyApi, 'population');
+// Dữ liệu demo gắn với một kỳ cố định; khi chạy thật mặc định là tháng hiện tại.
+export const defaultPeriod = () => useMock ? demoPeriod : currentPeriod();

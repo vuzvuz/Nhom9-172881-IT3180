@@ -5,8 +5,7 @@ import { money, PeriodField, periodLabel, Status } from '../components/FeeContro
 import { DataTable, PageHeading } from '../components/Management.jsx';
 import { useResources } from '../hooks/useResources.js';
 import { applicableFees } from '../services/feeApi.js';
-import { feeApi } from '../services/index.js';
-import { demoPeriod } from '../data/feeDemo.js';
+import { defaultPeriod, feeApi } from '../services/index.js';
 import { formatNumber } from '../utils/format.js';
 import { useAuth } from '../hooks/useAuth.js';
 import { can } from '../services/permissions.js';
@@ -33,7 +32,7 @@ function SheetTable({ sheet, saved }) {
 
 export default function MonthlyFees() {
   const resource = useResources(feeApi.list);
-  const [period, setPeriod] = useState(demoPeriod);
+  const [period, setPeriod] = useState(defaultPeriod);
   const [preview, setPreview] = useState(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');

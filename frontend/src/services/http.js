@@ -16,7 +16,7 @@ export class ApiError extends Error {
 }
 
 export async function request(method, path, body) {
-  const permission = path.startsWith('/auth/') ? null : /^\/(households|residents)(\/|$)/.test(path) ? 'population' : 'finance';
+  const permission = path.startsWith('/auth/') ? null : /^\/(households|residents|residency-records)(\/|\?|$)/.test(path) ? 'population' : 'finance';
   const ensure = permission ? authApi.capture(permission) : null;
   let response;
   try {

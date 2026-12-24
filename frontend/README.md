@@ -20,7 +20,7 @@ Nhánh này kế thừa `main` tại `0f14ec0` của `vuzvuz/Nhom9-172881-IT3180
 
 - Chế độ thật: giữ `/auth/session`, `/auth/login`, `/auth/logout`, `/auth/change-password` cùng các endpoint hộ, nhân khẩu và thu phí đang có. Frontend nhận `role` từ phản hồi auth, không tự gán ADMIN cho tài khoản legacy thiếu role. Backend cần bổ sung role/quyền nếu chưa hỗ trợ.
 - US-07 đọc bảng phí thật qua adapter hiện có; Thủ quỹ không gọi API hồ sơ dân cư. Thông tin căn hộ trên dashboard tài chính lấy từ snapshot kỳ gần nhất.
-- US-03 hiện có đầy đủ mock để demo. Chế độ thật hiển thị thông báo chưa tích hợp API cư trú; không ghép dữ liệu local với nhân khẩu trên server, không tự tạo endpoint/backend.
+- US-03 gọi `/residency-records` của backend ở chế độ thật (`residencyApi` trong `backendApi.js`); chế độ demo vẫn dùng mock. Trang Bảng phí, Thu phí và Báo cáo mặc định mở tháng hiện tại, riêng chế độ demo mở kỳ `2026-10`.
 - Hướng dẫn RBAC và kết quả 33 test/12 test bên dưới là phần bàn giao mock gốc. Sau tích hợp: **36 unit test, 12 E2E demo và 2 E2E adapter backend**. Kiểm thử adapter dùng phản hồi HTTP mô phỏng, chưa phải kiểm thử với máy chủ/MySQL thật.
 
 Chạy demo offline trên PowerShell:

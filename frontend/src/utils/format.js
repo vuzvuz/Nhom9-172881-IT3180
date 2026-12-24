@@ -5,6 +5,12 @@ const longDateFormatter = new Intl.DateTimeFormat('vi-VN', {
 
 export const formatNumber = (value) => numberFormatter.format(value);
 export const formatToday = () => longDateFormatter.format(new Date());
+// Kỳ thu dạng YYYY-MM theo giờ địa phương.
+export const currentPeriod = (date = new Date()) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`;
+export function previousPeriod(period) {
+  const [year, month] = period.split('-').map(Number);
+  return currentPeriod(new Date(year, month - 2, 1));
+}
 export const formatBirthDate = (value) => value.split('-').reverse().join('/');
 
 export function searchText(value) {

@@ -28,6 +28,7 @@ function MetricCard({ Icon, tone, label, value, unit }) {
 function PopulationOverview() {
   const resources = useResources(loadPopulationDashboard);
   const { data } = resources;
+  const residing = data?.residents.filter((resident) => resident.isResiding !== false) ?? [];
 
   return (
     <section className="page" aria-label="Tổng quan dân cư">
@@ -36,13 +37,13 @@ function PopulationOverview() {
           <>
             <section className="metrics" aria-label="Số liệu tổng quan">
               <MetricCard Icon={Building2} tone="blue" label="Hộ gia đình" value={data.households.length} />
-              <MetricCard Icon={Users} tone="violet" label="Nhân khẩu" value={data.residents.length} />
+              <MetricCard Icon={Users} tone="violet" label="Nhân khẩu" value={residing.length} />
               <MetricCard Icon={Maximize} tone="teal" label="Tổng diện tích" value={Number(data.households.reduce((sum, item) => sum + item.area, 0).toPrecision(15))} unit="m²" />
             </section>
             <section className="panel population-summary" aria-label="Thống kê cư trú">
               <h2>Thống kê cư trú</h2>
               <div className="fee-rates">{['Thường trú', 'Tạm trú', 'Tạm vắng'].map((status) =>
-                <span className="residency-status" key={status}>{status}: {data.residents.filter((resident) => resident.residencyStatus === status).length}</span>)}</div>
+                <span className="residency-status" key={status}>{status}: {residing.filter((resident) => resident.residencyStatus === status).length}</span>)}</div>
               <Link className="button button--secondary" to="/tam-tru-tam-vang">Quản lý tạm trú/tạm vắng</Link>
             </section>
             <div className="dashboard-grid">

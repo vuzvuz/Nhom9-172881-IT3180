@@ -13,14 +13,16 @@ test('Backend thật: restore role, giữ login thật và không tự cấp ADM
 
 test('Backend Treasurer: báo cáo đọc API phí, không gọi hồ sơ dân cư, ẩn tên chủ hộ', async ({ page }) => {
   const calls = [], errors = [];
+  const now = new Date();
+  const period = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
   page.on('pageerror', (error) => errors.push(error.message));
   await page.route('**/api/**', async (route) => {
     const path = new URL(route.request().url()).pathname; calls.push(path);
     let json = [];
     if (path === '/api/auth/session') json = { username: 'cashier', name: 'Cashier', role: 'TREASURER' };
-    if (path === '/api/charges') json = [{ period: '2026-10' }];
-    if (path === '/api/fee-sheets/2026-10') json = {
-      period: '2026-10', fees: [{ id: 'fee', name: 'Service', rate: 10000 }],
+    if (path === '/api/charges') json = [{ period }];
+    if (path === `/api/fee-sheets/${period}`) json = {
+      period, fees: [{ id: 'fee', name: 'Service', rate: 10000 }],
       rows: [{ householdId: 'h1', apartmentNumber: '1002', headName: 'PRIVATE HEAD', area: 80, lines: [{ feeId: 'fee', amount: 800000, receipt: null }] }],
     };
     await route.fulfill({ json });

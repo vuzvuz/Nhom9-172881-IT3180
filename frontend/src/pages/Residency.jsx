@@ -20,7 +20,7 @@ function RegistrationForm({ type, households, residents, onClose, onSaved }) {
   (values) => validateResidency(values, households, residents), residencyApi.create, onSaved);
   const householdField = form.field('householdId');
   const residentField = form.field('residentId');
-  const options = residents.filter((resident) => resident.householdId === householdField.value);
+  const options = residents.filter((resident) => resident.householdId === householdField.value && resident.isResiding !== false);
   return <Modal title={`Đăng ký ${residencyTypes[type].toLowerCase()}`} description="Ghi nhận hồ sơ và đồng bộ trạng thái nhân khẩu khi xác nhận." onClose={onClose} busy={form.busy}>
     <form className="modal-form" onSubmit={form.submit} noValidate>
       <Feedback>{form.error}</Feedback>
@@ -35,7 +35,7 @@ function RegistrationForm({ type, households, residents, onClose, onSaved }) {
           <option value="">Chọn nhân khẩu</option>
           {options.map((resident) => <option key={resident.id} value={resident.id}>{resident.fullName} · {resident.nationalId || formatBirthDate(resident.birthDate)}</option>)}
         </SelectField>
-        {householdField.value && !options.length && <p className="page-description">Căn hộ chưa có nhân khẩu. Hãy thêm hồ sơ ở mục Nhân khẩu trước.</p>}
+        {householdField.value && !options.length && <p className="page-description">Căn hộ chưa có nhân khẩu đang cư trú. Hãy thêm hồ sơ ở mục Nhân khẩu trước.</p>}
       </> : <>
         <InputField label="Họ và tên" required {...form.field('fullName')} />
         <InputField label="Ngày sinh" type="date" max={dateInputValue()} required {...form.field('birthDate')} />
@@ -49,7 +49,7 @@ function RegistrationForm({ type, households, residents, onClose, onSaved }) {
         <InputField label="Ngày kết thúc" type="date" required {...form.field('endDate')} />
       </div>
       <InputField label="Lý do / Ghi chú" required maxLength={1000} {...form.field('reason')} />
-      <p className="page-description">Demo: trạng thái nhân khẩu đổi ngay khi xác nhận; thời hạn được theo dõi riêng và không tự kết thúc hồ sơ.</p>
+      <p className="page-description">Trạng thái nhân khẩu đổi ngay khi xác nhận; thời hạn được theo dõi riêng và không tự kết thúc hồ sơ.</p>
       <FormActions busy={form.busy} onCancel={onClose} label="Xác nhận" />
     </form>
   </Modal>;
