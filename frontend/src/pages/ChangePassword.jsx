@@ -18,7 +18,7 @@ export default function ChangePassword() {
 
   return (
     <div className="page">
-      <PageHeading title="Đổi mật khẩu" description="Cập nhật thông tin đăng nhập cho tài khoản quản trị." />
+      <PageHeading title="Đổi mật khẩu" description="Cập nhật mật khẩu cho tài khoản đang đăng nhập." />
       <section className="panel password-panel">
         <div className="panel-heading">
           <span className="metric-icon metric-icon--blue"><KeyRound size={22} /></span>

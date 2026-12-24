@@ -2,39 +2,64 @@
 // Giữ nguyên "hình dạng" dữ liệu mà các trang đang dùng với bản mock,
 // để các trang chỉ cần đổi chỗ import, không phải viết lại giao diện.
 import { http } from './http.js';
+import { assertPermission } from './permissions.js';
 
 let currentUser = null;
-const toUser = (data) => (data ? { username: data.username, name: data.name } : null);
+let revision = 0;
+const listeners = new Set();
+function setUser(data) {
+  currentUser = data ? Object.freeze({ username: data.username, name: data.name, role: data.role, sessionId: crypto.randomUUID() }) : null;
+  revision++;
+  listeners.forEach((listener) => listener());
+}
 
 export const authApi = {
   // Người dùng đã biết trong phiên hiện tại (đồng bộ, giống bản mock).
   session: () => currentUser,
+  subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); },
+  invalidate() { setUser(null); },
+  capture(permission) {
+    const user = assertPermission(currentUser, permission);
+    const started = revision;
+    return () => {
+      assertPermission(currentUser, permission);
+      if (started !== revision || currentUser.sessionId !== user.sessionId) throw Object.assign(new Error('Phiên đăng nhập đã thay đổi.'), { status: 401 });
+      return currentUser;
+    };
+  },
   // Hỏi backend xem cookie phiên còn hợp lệ không (dùng khi tải lại trang).
   async restore() {
+    const started = revision;
     try {
-      currentUser = toUser(await http.get('/auth/session'));
+      const data = await http.get('/auth/session');
+      if (started === revision) setUser(data);
     } catch {
-      currentUser = null;
+      if (started === revision) setUser(null);
     }
     return currentUser;
   },
   async login(values) {
-    currentUser = toUser(await http.post('/auth/login', {
+    const started = revision;
+    const data = await http.post('/auth/login', {
       username: values.username.trim(),
       password: values.password,
-    }));
+    });
+    if (started !== revision) throw new Error('Phiên đăng nhập đã thay đổi.');
+    setUser(data);
     return currentUser;
   },
   async logout() {
-    currentUser = null;
+    setUser(null);
     await http.post('/auth/logout').catch(() => {});
   },
   async changePassword(values) {
+    const ensure = authApi.capture('account');
     await http.post('/auth/change-password', {
       currentPassword: values.currentPassword,
       newPassword: values.newPassword,
       confirmPassword: values.confirmPassword,
     });
+    ensure();
   },
 };
 
