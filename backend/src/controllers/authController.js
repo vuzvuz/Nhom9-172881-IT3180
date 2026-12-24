@@ -1,16 +1,14 @@
 const authService = require("../services/authService");
 const asyncHandler = require("../utils/asyncHandler");
+const { normalizeRole } = require("../middlewares/authMiddleware");
+
+// DB và session lưu role chữ thường; frontend nhận role chữ hoa.
 function toUserResponse(user) {
-  const roleMap = {
-    admin: "ADMIN",
-    manager: "MANAGER",
-    treasurer: "TREASURER"
-  };
   return {
     id: user.id,
     username: user.username,
     name: user.name,
-    role: roleMap[user.role] || null
+    role: normalizeRole(user.role)
   };
 }
 
@@ -33,6 +31,9 @@ exports.session = (req, res) => {
     return res.status(401).json({
       message: "Chưa đăng nhập hoặc phiên đã hết hạn"
     });
+  }
+  if (!normalizeRole(user.role)) {
+    return res.status(403).json({ message: "Tài khoản chưa được phân quyền hợp lệ." });
   }
   res.status(200).json(toUserResponse(user));
 };

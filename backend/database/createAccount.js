@@ -5,8 +5,9 @@ const pool = require("../src/config/database");
 const VALID_ROLES = ["admin", "manager", "treasurer"];
 
 async function main() {
-  const [usernameInput, password, name, role] = process.argv.slice(2);
+  const [usernameInput, password, name, rawRole] = process.argv.slice(2);
   const username = String(usernameInput ?? "").trim();
+  const role = String(rawRole ?? "").trim().toLowerCase();
   if (!username || !password || !name || !role) {
     throw new Error(
       'Cách dùng: node database/createAccount.js <username> <password> "<Họ tên>" <role>'
