@@ -1,8 +1,8 @@
 const router = require("express").Router();
 const controller = require("../controllers/householdController");
-const { authorize } = require("../middlewares/authorize");
 
-router.get("/", authorize("admin", "manager"), controller.list);
-router.post("/", authorize("admin", "manager"), controller.create);
+router.get("/", controller.list);
+router.post("/", controller.create);
+router.patch("/:id/status", controller.updateStatus);
 
 module.exports = router;
