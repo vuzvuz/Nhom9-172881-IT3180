@@ -47,6 +47,7 @@ test("householdService.list returns all households ordered newest first", async 
     apartmentNumber: "A101",
     area: 75.5,
     headName: "Nguyen Van A",
+    isActive: true,
   }];
   let receivedSql = "";
   const pool = {
@@ -68,6 +69,7 @@ test("householdService.list searches by apartment number or head name", async ()
     apartmentNumber: "A101",
     area: 75.5,
     headName: "Nguyen Van A",
+    isActive: true,
   }];
   let receivedParams;
   const pool = {

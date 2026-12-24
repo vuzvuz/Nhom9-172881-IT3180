@@ -32,7 +32,12 @@ backend/
 │   ├── accountService.test.js
 │   ├── authService.test.js
 │   ├── householdService.test.js
-│   └── residentService.test.js
+│   ├── residentService.test.js
+│   ├── feeValidation.test.js
+│   ├── sprint2Services.test.js
+│   ├── sprint3Rbac.test.js
+│   ├── sprint3Services.test.js
+│   └── sprint3Validation.test.js
 ├── .env
 └── package.json
 ```
@@ -57,7 +62,7 @@ database/schema.sql
 Hoặc sử dụng dòng lệnh:
 
 ```bash
-mysql -u root -p < database/schema.sql
+mysql -u root -p --default-character-set=utf8mb4 < database/schema.sql
 ```
 
 Kiểm tra database:
@@ -96,7 +101,9 @@ Lưu ý:
 Sử dụng script tạo tài khoản:
 
 ```bash
-node database/createAccount.js admin 'BlueMoon123!' "Quản trị viên" admin
+node database/createAccount.js admin "BlueMoon123!" "Quản trị viên" admin
+node database/createAccount.js manager "Manager123!" "Ban quản trị" manager
+node database/createAccount.js treasurer "Treasurer123!" "Thủ quỹ" treasurer
 ```
 
 Mật khẩu được băm bằng bcrypt trước khi lưu vào database.
@@ -225,8 +232,9 @@ Base URL: `/api/accounts`
 
 | Method | Endpoint | Mô tả |
 |---|---|---|
-| GET | `/api/households` | Danh sách hộ gia đình |
+| GET | `/api/households` | Danh sách hộ đang hoạt động (`?q=&includeInactive=true`) |
 | POST | `/api/households` | Thêm hộ gia đình |
+| PATCH | `/api/households/:id/status` | Bật/tắt trạng thái hộ (`{ isActive }`) + Audit Log |
 
 ### Residents
 
@@ -234,9 +242,36 @@ Base URL: `/api/accounts`
 
 | Method | Endpoint | Mô tả |
 |---|---|---|
-| GET | `/api/residents` | Danh sách nhân khẩu |
+| GET | `/api/residents` | Danh sách nhân khẩu (`?householdId=&includeMovedOut=false`), kèm `isResiding` và `residencyStatus` |
 | POST | `/api/residents` | Thêm nhân khẩu |
 | PUT | `/api/residents/:id` | Cập nhật nhân khẩu |
+| PATCH | `/api/residents/:id/move-out` | Đánh dấu đã chuyển đi (`is_residing = 0`) + Audit Log |
+| PATCH | `/api/residents/:id/residing` | Cập nhật trạng thái cư trú (`{ isResiding }`) + Audit Log |
+
+### Sprint 2 — Danh mục khoản thu, Bảng phí tháng & Thu tiền
+
+| Method | Đường dẫn | Mô tả | Quyền |
+|---|---|---|---|
+| GET | `/api/fees` | Danh mục khoản thu (`?q=&type=`) | `ADMIN`, `TREASURER` |
+| POST | `/api/fees` | Tạo khoản thu (`name`, `type`, `rate`, `start`, `end`, `note`) | `ADMIN`, `TREASURER` |
+| PATCH | `/api/fees/:id` | Cập nhật khoản thu | `ADMIN`, `TREASURER` |
+| POST | `/api/fee-sheets/preview` | Xem trước bảng phí tháng (`period`) | `ADMIN`, `TREASURER` |
+| POST | `/api/fee-sheets` | Lập bảng phí tháng chính thức (`period`) cho các hộ `is_active = 1` | `ADMIN`, `TREASURER` |
+| GET | `/api/fee-sheets/:period` | Lấy bảng phí tháng đã lập | `ADMIN`, `TREASURER` |
+| GET | `/api/charges` | Danh sách dòng phải thu (`?period=&q=&status=`) | `ADMIN`, `TREASURER` |
+| POST | `/api/charges/:id/receipt` | Xác nhận thu tiền mặt (`method`) + ghi Audit Log | `ADMIN`, `TREASURER` |
+
+### Sprint 3 — Tạm trú / Tạm vắng & Báo cáo thống kê
+
+| Method | Đường dẫn | Mô tả | Quyền |
+|---|---|---|---|
+| GET | `/api/residency-records` | Danh sách tạm trú/tạm vắng (`?q=&type=&term=&from=&to=`) | `ADMIN`, `MANAGER` |
+| GET | `/api/residency-records/:id` | Chi tiết một hồ sơ cư trú | `ADMIN`, `MANAGER` |
+| POST | `/api/residency-records` | Đăng ký tạm trú/tạm vắng (`requestId` idempotent, chặn chồng lấn & chặn người đã chuyển đi) | `ADMIN`, `MANAGER` |
+| GET | `/api/reports/fees` | Báo cáo thu phí (`?mode=month\|range&period=&from=&to=&feeId=&q=&status=`) | `ADMIN`, `TREASURER` |
+| GET | `/api/reports/debts` | Báo cáo công nợ (`?mode=month\|range&period=&from=&to=&feeId=&q=`) | `ADMIN`, `TREASURER` |
+
+Với `TREASURER`, tên chủ hộ (`headName`) được ẩn ở các endpoint tài chính và không tìm kiếm được theo `headName`.
 
 Các API danh sách hỗ trợ tham số tìm kiếm hoặc lọc tương ứng.
 
@@ -289,6 +324,7 @@ Backend sử dụng định dạng lỗi thống nhất:
 | 200 | Thành công |
 | 201 | Tạo dữ liệu thành công |
 | 204 | Thành công, không có nội dung trả về |
+| 400 | Tham số truy vấn/lọc không hợp lệ |
 | 401 | Chưa đăng nhập hoặc thông tin đăng nhập không hợp lệ |
 | 403 | Không có quyền thực hiện |
 | 404 | Không tìm thấy dữ liệu |
@@ -311,6 +347,8 @@ Các nhóm kiểm thử hiện tại:
 - `authService`: kiểm tra đăng nhập, đổi mật khẩu và cơ chế khóa tài khoản.
 - `householdService`: kiểm tra nghiệp vụ hộ gia đình.
 - `residentService`: kiểm tra nghiệp vụ nhân khẩu.
+- `feeValidation`, `sprint2Services`: khoản thu, bảng phí tháng và thu tiền.
+- `sprint3*`: phân quyền, tạm trú/tạm vắng và báo cáo.
 
 Test sử dụng `node:test` và `node:assert/strict`.
 

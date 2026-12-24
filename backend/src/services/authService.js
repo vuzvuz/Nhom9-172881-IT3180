@@ -2,6 +2,7 @@
 const bcrypt = require("bcryptjs");
 const pool = require("../config/database");
 const AppError = require("../utils/AppError");
+const { normalizeRole } = require("../middlewares/authMiddleware");
 
 async function login(username, password) {
   const connection = await pool.getConnection();
@@ -55,6 +56,8 @@ async function login(username, password) {
           );
           authError = new AppError(401, "Tên đăng nhập hoặc mật khẩu không đúng");
         }
+      } else if (!normalizeRole(account.role)) {
+        authError = new AppError(403, "Tài khoản chưa được phân quyền hợp lệ.");
       } else {
         await connection.query(
           `UPDATE accounts

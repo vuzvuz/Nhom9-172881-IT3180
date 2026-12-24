@@ -68,7 +68,7 @@ function createPool(onInsert) {
         return [{ affectedRows: 1 }];
       }
 
-      if (sql.includes("WHERE id = ?")) {
+      if (sql.includes("WHERE r.id = ?")) {
         return [[{ id: params[0] }]];
       }
 
@@ -83,6 +83,11 @@ test("residentService.list returns all residents or filters by household", async
       id: "r-1",
       householdId: "h-1",
       fullName: "Nguyen Van A",
+      birthDate: "2000-01-01",
+      nationalId: "012345678901",
+      relationship: "Chủ hộ",
+      isResiding: true,
+      residencyStatus: "Thường trú",
     },
   ];
 
@@ -104,14 +109,14 @@ test("residentService.list returns all residents or filters by household", async
     const rows = await residentService.list();
 
     assert.deepEqual(rows, expected);
-    assert.match(receivedSql, /ORDER BY created_at DESC/);
+    assert.match(receivedSql, /ORDER BY r\.created_at DESC/);
   });
 
   await t.test("residents of one household", async () => {
     const rows = await residentService.list(" h-1 ");
 
     assert.deepEqual(rows, expected);
-    assert.match(receivedSql, /WHERE household_id = \?/);
+    assert.match(receivedSql, /WHERE r\.household_id = \?/);
     assert.deepEqual(receivedParams, ["h-1"]);
   });
 });
@@ -134,7 +139,7 @@ test("residentService.create inserts valid resident data", async () => {
         return [{ affectedRows: 1 }];
       }
 
-      if (sql.includes("WHERE id = ?")) {
+      if (sql.includes("WHERE r.id = ?")) {
         return [[{
           id: params[0],
           householdId: "h-1",
@@ -389,7 +394,7 @@ test("residentService.update updates an existing resident", async () => {
         return [{ affectedRows: 1 }];
       }
 
-      if (sql.includes("WHERE id = ?")) {
+      if (sql.includes("WHERE r.id = ?")) {
         return [[{
           id: params[0],
           fullName: "Tran Van B",
@@ -496,7 +501,7 @@ test("residentService.update allows keeping its own national ID", async () => {
         return [{ affectedRows: 1 }];
       }
 
-      if (sql.includes("WHERE id = ?")) {
+      if (sql.includes("WHERE r.id = ?")) {
         return [[{ id: params[0] }]];
       }
 
