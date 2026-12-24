@@ -86,6 +86,35 @@ export const residentApi = {
   },
 };
 
+export const residencyApi = {
+  // Trang cư trú cần cả hộ và nhân khẩu để hiển thị form đăng ký.
+  async list() {
+    const [households, residents, { items }] = await Promise.all([
+      householdApi.list(), residentApi.list(), http.get('/residency-records'),
+    ]);
+    return { households, residents, records: items };
+  },
+  get: (id) => http.get(`/residency-records/${encodeURIComponent(id)}`),
+  async create(values) {
+    const body = {
+      type: values.type,
+      householdId: values.householdId,
+      startDate: values.startDate,
+      endDate: values.endDate,
+      reason: values.reason.trim(),
+      requestId: values.requestId,
+      ...(values.type === 'absent' ? { residentId: values.residentId } : {
+        fullName: values.fullName.trim(),
+        birthDate: values.birthDate,
+        nationalId: values.nationalId.trim(),
+        relationship: values.relationship,
+      }),
+    };
+    const { record } = await http.post('/residency-records', body);
+    return record;
+  },
+};
+
 // Backend trả null cho các trường trống; form phía frontend cần chuỗi rỗng.
 const toFee = (fee) => ({
   id: fee.id,

@@ -5,9 +5,8 @@ import { dateLabel, money, PeriodField, periodLabel, SearchField, Status } from 
 import { SelectField } from '../components/Fields.jsx';
 import { DataTable, FormActions, PageHeading } from '../components/Management.jsx';
 import Modal from '../components/Modal.jsx';
-import { demoPeriod } from '../data/feeDemo.js';
 import { useResources } from '../hooks/useResources.js';
-import { feeApi } from '../services/index.js';
+import { defaultPeriod, feeApi } from '../services/index.js';
 import { searchText } from '../utils/format.js';
 import { can } from '../services/permissions.js';
 
@@ -15,7 +14,7 @@ export default function Collections({ user }) {
   const showHead = can(user, 'population');
   const resource = useResources(feeApi.list);
   const [params] = useSearchParams();
-  const [period, setPeriod] = useState(params.get('ky') || demoPeriod);
+  const [period, setPeriod] = useState(() => params.get('ky') || defaultPeriod());
   const [query, setQuery] = useState(params.get('canHo') || '');
   const [status, setStatus] = useState('');
   const [selected, setSelected] = useState(null);

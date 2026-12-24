@@ -27,7 +27,7 @@ export function validateResidency(values, households, residents) {
   if (!values.reason?.trim()) errors.reason = 'Vui lòng nhập lý do.';
   else if (values.reason.trim().length > 1000) errors.reason = 'Lý do tối đa 1.000 ký tự.';
   if (values.type === 'temporary') Object.assign(errors, validateResident(values, households));
-  if (values.type === 'absent' && !residents.some((item) => item.id === values.residentId && item.householdId === values.householdId)) {
+  if (values.type === 'absent' && !residents.some((item) => item.id === values.residentId && item.householdId === values.householdId && item.isResiding !== false)) {
     errors.residentId = 'Vui lòng chọn nhân khẩu thuộc căn hộ.';
   }
   return errors;

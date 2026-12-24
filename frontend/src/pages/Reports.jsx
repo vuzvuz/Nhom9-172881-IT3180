@@ -10,13 +10,18 @@ import { useResources } from '../hooks/useResources.js';
 import { filterReportRows, paymentLabels, reportApi, validateReportFilters } from '../services/reportApi.js';
 import { useAuth } from '../hooks/useAuth.js';
 import { can } from '../services/permissions.js';
+import { defaultPeriod } from '../services/index.js';
+import { previousPeriod } from '../utils/format.js';
 
-const defaults = { mode: 'month', period: '2026-10', from: '2026-09', to: '2026-10', feeId: '' };
+function initialFilters() {
+  const period = defaultPeriod();
+  return { mode: 'month', period, from: previousPeriod(period), to: period, feeId: '' };
+}
 
 export default function Reports() {
   const showHead = can(useAuth(), 'population');
-  const [draft, setDraft] = useState(defaults);
-  const [applied, setApplied] = useState(defaults);
+  const [draft, setDraft] = useState(initialFilters);
+  const [applied, setApplied] = useState(draft);
   const [revision, setRevision] = useState(0);
   const [error, setError] = useState('');
   const [query, setQuery] = useState('');
