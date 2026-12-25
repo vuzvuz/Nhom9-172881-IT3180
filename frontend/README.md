@@ -14,14 +14,9 @@ npm.cmd run dev
 
 Mở địa chỉ Vite in ra, thường là `http://localhost:5173`. Dùng `npm.cmd run build` để tạo bản production và `npm.cmd run preview` để xem bản build. Mặc định sử dụng xác thực backend thật; muốn demo offline cần đặt `VITE_USE_MOCK=true`. Khi phục vụ bản build trên hosting tĩnh, cấu hình chuyển các đường dẫn ứng dụng về `index.html` để tải lại trang con được.
 
-## Tích hợp vào repository nhóm
+## Đồng bộ với Backend
 
-Nhánh này kế thừa `main` tại `0f14ec0` của `vuzvuz/Nhom9-172881-IT3180`, giữ nguyên lớp API thật và proxy đã có, rồi cherry-pick Sprint 3 và RBAC (giữ AuthorDate). Chỉ frontend và tài liệu Sprint 3 thay đổi; không sửa thư mục hoặc nhánh backend.
-
-- Chế độ thật: giữ `/auth/session`, `/auth/login`, `/auth/logout`, `/auth/change-password` cùng các endpoint hộ, nhân khẩu và thu phí đang có. Frontend nhận `role` từ phản hồi auth, không tự gán ADMIN cho tài khoản legacy thiếu role. Backend cần bổ sung role/quyền nếu chưa hỗ trợ.
-- US-07 đọc bảng phí thật qua adapter hiện có; Thủ quỹ không gọi API hồ sơ dân cư. Thông tin căn hộ trên dashboard tài chính lấy từ snapshot kỳ gần nhất.
-- US-03 gọi `/residency-records` của backend ở chế độ thật (`residencyApi` trong `backendApi.js`); chế độ demo vẫn dùng mock. Trang Bảng phí, Thu phí và Báo cáo mặc định mở tháng hiện tại, riêng chế độ demo mở kỳ `2026-10`.
-- Hướng dẫn RBAC và kết quả 33 test/12 test bên dưới là phần bàn giao mock gốc. Sau tích hợp: **36 unit test, 12 E2E demo và 2 E2E adapter backend**. Kiểm thử adapter dùng phản hồi HTTP mô phỏng, chưa phải kiểm thử với máy chủ/MySQL thật.
+Trang Bảng phí, Thu phí và Báo cáo mặc định mở tháng hiện tại, riêng chế độ demo mở kỳ `2026-10`. Xem [hướng dẫn kiểm tra bảy nhóm chức năng và danh sách API tích hợp](docs/backend-sync.md).
 
 Chạy demo offline trên PowerShell:
 
@@ -46,12 +41,12 @@ Tùy chọn trong `frontend/.env` (xem `.env.example`):
 | `VITE_API_URL` | Địa chỉ backend mà Vite chuyển tiếp tới, mặc định `http://localhost:5000` |
 | `VITE_USE_MOCK` | Đặt `true` để chạy bằng dữ liệu giả như trước, không cần backend |
 
-Các trang không gọi API trực tiếp mà đi qua `src/services/index.js`. File này chọn `backendApi.js` (API thật, dùng `http.js`) hoặc các service mô phỏng (`mockApi.js`, `feeApi.js`). Khi phiên hết hạn (401), ứng dụng tự đưa người dùng về trang đăng nhập.
+Các trang sử dụng lớp `src/services/`. `index.js` chọn `backendApi.js` hoặc các service mô phỏng. Trang quản lý tài khoản gọi `accountApi.js` trong chế độ Backend. Các service Backend dùng chung `http.js` và chuyển người dùng về đăng nhập khi phiên hiện tại hết hạn (401).
 
 ## Dùng thử (chế độ dữ liệu giả)
 
 - Ba tài khoản demo: `admin` / `BlueMoon123!`, `manager` / `Manager123!`, `treasurer` / `Treasurer123!`. Vai trò được xác định từ tài khoản; không có lựa chọn role trên form.
-- Admin sử dụng toàn bộ chức năng; Ban quản trị dùng các chức năng dân cư; Thủ quỹ dùng các chức năng thu phí/công nợ.
+- Admin dùng chức năng dân cư và tài chính trong demo. Ban quản trị dùng chức năng dân cư. Thủ quỹ dùng chức năng thu phí và công nợ. Quản lý tài khoản dành cho Admin ở chế độ Backend.
 - Hộ gia đình và nhân khẩu tạo trong quá trình demo được lưu trong `localStorage` của trình duyệt. Các hồ sơ mặc định là dữ liệu giả.
 - Phiên demo dùng `sessionStorage` (`bluemoon-demo-session-v2`), chỉ chứa username và mã phiên; không lưu password/role. Mật khẩu mới của từng tài khoản chỉ nằm trong bộ nhớ JavaScript của trang, có hiệu lực khi đăng xuất rồi đăng nhập lại trong cùng lượt chạy, và trở về giá trị mặc định khi tải lại trang. Mật khẩu không lưu vào localStorage hoặc sessionStorage.
 - Phiên cũ `bluemoon-sprint1-session` yêu cầu đăng nhập lại một lần; dữ liệu hộ/nhân khẩu/cư trú/thu phí không đổi và không bị xóa.
@@ -74,12 +69,12 @@ Xem [mô hình dữ liệu và hợp đồng API đề xuất](docs/data-contrac
 ## Sprint 3
 
 - `/tam-tru-tam-vang`: đăng ký tạm trú/tạm vắng, lọc, xem chi tiết và xuất danh sách TXT UTF-8.
-- `/bao-cao`: tổng phải thu/đã thu/còn nợ từ bảng phí Sprint 2; xem theo tháng, khoảng kỳ, khoản thu và trạng thái thanh toán.
+- `/bao-cao` hiển thị phải thu, đã thu và còn nợ theo tháng, khoảng kỳ, khoản thu và trạng thái. Chế độ Backend dùng API báo cáo. Chế độ demo tính từ bảng phí demo.
 - Nhân khẩu hiển thị trạng thái cư trú; báo cáo có thể chuyển đến thu phí đúng kỳ/căn hộ.
 - Dữ liệu cũ tiếp tục dùng; không cần xóa hoặc reset localStorage/IndexedDB. Dùng cùng URL origin (localhost và 127.0.0.1 có storage riêng).
 - Chạy `npm.cmd test` để kiểm tra logic và mock API; `npm.cmd run build` để build.
 
-Xem [tài liệu Sprint 2](../docs/frontend-sprint2.md) và [Sprint 3: hướng dẫn demo, kiểm thử, ERD, SQL, API, giả định và giới hạn](../docs/frontend-sprint3.md). Trạng thái cư trú demo đổi ngay khi xác nhận và không tự hoàn nguyên sau hết hạn; thời hạn được hiển thị riêng. Chưa có backend thật hoặc UAT hoàn chỉnh.
+Trạng thái cư trú demo đổi ngay khi xác nhận. Thời hạn hồ sơ và tình trạng cư trú là hai thông tin riêng. Xem [tài liệu Sprint 2](../docs/frontend-sprint2.md) và [tài liệu Sprint 3](../docs/frontend-sprint3.md).
 
 ## Hoàn thiện Sprint 3 · RBAC
 
@@ -98,6 +93,7 @@ Xem [tài liệu Sprint 2](../docs/frontend-sprint2.md) và [Sprint 3: hướng 
 | Thanh toán `/thu-phi` | Có | 403 | Có |
 | US-07 `/bao-cao` | Có | 403 | Có |
 | Tài khoản `/tai-khoan` | Có | Có | Có |
+| Quản lý tài khoản `/quan-ly-tai-khoan` | Có ở chế độ Backend | 403 | 403 |
 | Đổi mật khẩu `/doi-mat-khau`, đăng xuất | Có | Có | Có |
 
 Admin thấy toàn bộ dữ liệu hiện có. Ban quản trị không mount phần dashboard tài chính và không mở IndexedDB thu phí. Thủ quỹ không tải danh sách hộ/nhân khẩu/cư trú qua các service quản lý dân cư; dashboard chỉ lấy id căn hộ, số căn hộ và diện tích. Bảng tháng, tra cứu thanh toán, modal và báo cáo của Thủ quỹ không hiển thị/tìm theo tên chủ hộ. Receipt vẫn có người thu và ngày thu để đối chiếu nghiệp vụ. Snapshot lịch sử vẫn giữ nguyên tên chủ hộ cho Admin; việc ẩn chỉ xảy ra ở dữ liệu trả về màn hình, không xóa dữ liệu đã lưu.

@@ -6,8 +6,9 @@ import { money, periodLabel, SearchField } from '../components/FeeControls.jsx';
 import { InputField, SelectField } from '../components/Fields.jsx';
 import { DataTable, PageHeading } from '../components/Management.jsx';
 import Modal from '../components/Modal.jsx';
+import { useDebouncedValue } from '../hooks/useDebouncedValue.js';
 import { useResources } from '../hooks/useResources.js';
-import { filterReportRows, paymentLabels, reportApi, validateReportFilters } from '../services/reportApi.js';
+import { paymentLabels, reportApi, validateReportFilters } from '../services/reportApi.js';
 import { useAuth } from '../hooks/useAuth.js';
 import { can } from '../services/permissions.js';
 import { defaultPeriod } from '../services/index.js';
@@ -22,15 +23,15 @@ export default function Reports() {
   const showHead = can(useAuth(), 'population');
   const [draft, setDraft] = useState(initialFilters);
   const [applied, setApplied] = useState(draft);
-  const [revision, setRevision] = useState(0);
   const [error, setError] = useState('');
   const [query, setQuery] = useState('');
   const [status, setStatus] = useState('debt');
   const [detail, setDetail] = useState(null);
-  const load = useCallback(() => reportApi.load(applied), [applied, revision]);
+  const q = useDebouncedValue(query.trim());
+  const load = useCallback(() => reportApi.load({ ...applied, q, status }), [applied, q, status]);
   const resource = useResources(load);
   const report = resource.data;
-  const rows = filterReportRows(report?.rows ?? [], { q: query, status });
+  const rows = report?.rows ?? [];
   const change = (key, value) => { setDraft((current) => ({ ...current, [key]: value })); setError(''); };
   const filterField = (key) => ({ value: draft[key], onChange: (event) => change(key, event.target.value) });
 
@@ -38,7 +39,7 @@ export default function Reports() {
     event.preventDefault();
     try {
       validateReportFilters(draft);
-      setError(''); setDetail(null); setApplied({ ...draft }); setRevision((value) => value + 1);
+      setError(''); setDetail(null); setApplied({ ...draft });
     } catch (failure) { setError(failure.message); }
   }
 
@@ -54,17 +55,19 @@ export default function Reports() {
           <InputField id="report-to" label="Đến kỳ" type="month" {...filterField('to')} />
         </>}
         <SelectField id="report-fee" label="Khoản thu" {...filterField('feeId')}>
-          <option value="">Tất cả khoản thu</option>{report?.fees.map((fee) => <option key={fee.id} value={fee.id}>{fee.name}</option>)}
+          <option value="">Tất cả khoản thu</option>
+          {draft.feeId && !report?.fees.some((fee) => fee.id === draft.feeId) && <option value={draft.feeId}>{draft.feeId}</option>}
+          {report?.fees.map((fee) => <option key={fee.id} value={fee.id}>{fee.name}</option>)}
         </SelectField>
         <button className="button button--primary" disabled={resource.loading}>Xem báo cáo</button>
         <button className="button button--secondary" type="button" disabled={resource.loading} onClick={() => {
-          setDraft(defaults); setApplied({ ...defaults }); setQuery(''); setStatus('debt'); setError(''); setRevision((value) => value + 1);
+          const defaults = initialFilters();
+          setDraft(defaults); setApplied(defaults); setQuery(''); setStatus('debt'); setError(''); setDetail(null);
         }}>Đặt lại bộ lọc</button>
       </form>
       {error && <div className="sprint3-message"><Feedback>{error}</Feedback></div>}
     </section>
-    <ResourceState {...resource}>
-      {report && <>
+    {report && <>
         <div className="report-caption" role="status">Phạm vi đang xem: {applied.mode === 'month' ? periodLabel(applied.period) : `${periodLabel(applied.from)} – ${periodLabel(applied.to)}`} · {applied.feeId ? report.fees.find((fee) => fee.id === applied.feeId)?.name || applied.feeId : 'Tất cả khoản thu'}.
           {' '}Tổng tiền tính trên toàn phạm vi; tìm kiếm và trạng thái chỉ lọc bảng bên dưới.</div>
         <section className="metrics" aria-label="Tổng hợp thu phí">
@@ -77,15 +80,18 @@ export default function Reports() {
           </div>
           <progress aria-label="Tỷ lệ hoàn thành thu phí" max="100" value={report.rate} />
         </section>
-        <section className="panel">
+    </>}
+    <section className="panel">
           <div className="panel-heading fee-toolbar">
-            <div><h2>Danh sách thanh toán theo căn hộ</h2><p>Mỗi dòng là một căn hộ trong một kỳ. Chỉ số số căn hộ ở trên đếm duy nhất trên toàn phạm vi.</p></div>
+            <div><h2>{status === 'debt' ? 'Công nợ theo căn hộ' : 'Thanh toán theo căn hộ'}</h2><p>Mỗi dòng là một căn hộ trong một kỳ thu.</p></div>
             <SearchField value={query} onChange={setQuery} placeholder={showHead ? 'Tìm số căn hộ hoặc chủ hộ' : 'Tìm số căn hộ'} />
             <SelectField id="report-status" label="Thanh toán" value={status} onChange={(event) => setStatus(event.target.value)}>
               <option value="">Tất cả căn hộ</option><option value="debt">Còn nợ</option>
               {Object.entries(paymentLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
             </SelectField>
           </div>
+      <ResourceState {...resource}>
+        {report && <>
           {rows.length ? <DataTable label="Báo cáo thanh toán căn hộ" columns={['STT', 'Căn hộ', ...(showHead ? ['Chủ hộ'] : []), 'Diện tích', 'Kỳ thu', 'Phải thu', 'Đã nộp', 'Còn nợ', 'Trạng thái', 'Thao tác']}>
             {rows.map((row, index) => <tr key={row.period + '/' + row.householdId}>
               <td>{index + 1}</td><th scope="row"><span className="apartment-tag">{row.apartmentNumber}</span></th>{showHead && <td>{row.headName}</td>}
@@ -94,11 +100,11 @@ export default function Reports() {
               <td><span className={'fee-status' + (row.status === 'paid' ? ' paid' : '')}>{paymentLabels[row.status]}</span></td>
               <td><button className="icon-button" aria-label={`Xem phí căn ${row.apartmentNumber} kỳ ${periodLabel(row.period)}`} onClick={() => setDetail(row)}><Eye size={18} /></button></td>
             </tr>)}
-          </DataTable> : <EmptyState title={!report.periods.length ? 'Chưa có bảng phí trong phạm vi này' : !report.rows.length ? 'Chưa có khoản phải thu phù hợp' : 'Không có căn hộ phù hợp bộ lọc'} description={!report.periods.length ? 'Lập bảng phí tại mục Bảng phí tháng rồi nhấn Xem báo cáo.' : 'Thử thay đổi khoản thu, từ khóa hoặc trạng thái thanh toán.'} />}
-          <div className="table-footer">Hiển thị {rows.length} / {report.rows.length} dòng căn hộ theo kỳ · {report.periods.length} kỳ đã lập bảng phí</div>
-        </section>
-      </>}
-    </ResourceState>
+          </DataTable> : <EmptyState title={!report.periods.length ? 'Chưa có bảng phí trong phạm vi này' : 'Không có căn hộ phù hợp bộ lọc'} description={!report.periods.length ? 'Lập bảng phí tại mục Bảng phí tháng rồi nhấn Xem báo cáo.' : 'Thử thay đổi khoản thu, từ khóa hoặc trạng thái thanh toán.'} />}
+          <div className="table-footer">{rows.length} dòng căn hộ theo kỳ · {report.periods.length} kỳ đã lập bảng phí</div>
+        </>}
+      </ResourceState>
+    </section>
     {detail && <Modal title={`Chi tiết phí căn hộ ${detail.apartmentNumber}`} description={`Kỳ ${periodLabel(detail.period)}${showHead ? ` · ${detail.headName}` : ''}`} onClose={() => setDetail(null)}>
       <div className="modal-form">
         <dl className="fee-detail"><div><dt>Phải thu</dt><dd>{money(detail.total)}</dd></div><div><dt>Đã nộp</dt><dd>{money(detail.paid)}</dd></div><div><dt>Còn nợ</dt><dd>{money(detail.debt)}</dd></div></dl>

@@ -1,14 +1,14 @@
 // Cài đặt các service bằng API thật của backend (Express + MySQL).
 // Giữ nguyên "hình dạng" dữ liệu mà các trang đang dùng với bản mock,
 // để các trang chỉ cần đổi chỗ import, không phải viết lại giao diện.
-import { http } from './http.js';
+import { http, withQuery } from './http.js';
 import { assertPermission } from './permissions.js';
 
 let currentUser = null;
 let revision = 0;
 const listeners = new Set();
 function setUser(data) {
-  currentUser = data ? Object.freeze({ username: data.username, name: data.name, role: data.role, sessionId: crypto.randomUUID() }) : null;
+  currentUser = data ? Object.freeze({ id: data.id, username: data.username, name: data.name, role: data.role, sessionId: crypto.randomUUID() }) : null;
   revision++;
   listeners.forEach((listener) => listener());
 }
@@ -63,17 +63,23 @@ export const authApi = {
   },
 };
 
+const householdBody = (values) => ({
+  apartmentNumber: values.apartmentNumber.trim(),
+  area: Number(values.area),
+  headName: values.headName.trim(),
+});
+
 export const householdApi = {
-  list: () => http.get('/households'),
-  create: (values) => http.post('/households', {
-    apartmentNumber: values.apartmentNumber.trim(),
-    area: Number(values.area),
-    headName: values.headName.trim(),
-  }),
+  list: ({ q, includeInactive } = {}) => http.get(withQuery('/households', { q, includeInactive })),
+  create: (values) => http.post('/households', householdBody(values)),
+  update: (id, values) => http.put(`/households/${encodeURIComponent(id)}`, householdBody(values)),
+  setActive: (id, isActive) => http.patch(`/households/${encodeURIComponent(id)}/status`, { isActive }),
 };
 
 export const residentApi = {
-  list: () => http.get('/residents'),
+  list: ({ householdId, includeMovedOut } = {}) => http.get(withQuery('/residents', { householdId, includeMovedOut })),
+  moveOut: (id) => http.patch(`/residents/${encodeURIComponent(id)}/move-out`),
+  returnToResidence: (id) => http.patch(`/residents/${encodeURIComponent(id)}/residing`, { isResiding: true }),
   save(values, id) {
     const body = {
       householdId: values.householdId,
@@ -87,12 +93,9 @@ export const residentApi = {
 };
 
 export const residencyApi = {
-  // Trang cư trú cần cả hộ và nhân khẩu để hiển thị form đăng ký.
-  async list() {
-    const [households, residents, { items }] = await Promise.all([
-      householdApi.list(), residentApi.list(), http.get('/residency-records'),
-    ]);
-    return { households, residents, records: items };
+  async list({ q, type, term, from, to } = {}) {
+    const { items } = await http.get(withQuery('/residency-records', { q, type, term, from, to }));
+    return items;
   },
   get: (id) => http.get(`/residency-records/${encodeURIComponent(id)}`),
   async create(values) {
@@ -126,20 +129,47 @@ const toFee = (fee) => ({
   note: fee.note ?? '',
 });
 
+async function listCatalog({ q, type } = {}) {
+  const fees = await http.get(withQuery('/fees', { q, type }));
+  return fees.map(toFee);
+}
+
+export const chargeApi = {
+  list: ({ period, q, status } = {}) => http.get(withQuery('/charges', { period, q, status })),
+  collect: ({ id }) => http.post(`/charges/${encodeURIComponent(id)}/receipt`, { method: 'Tiền mặt' }),
+};
+
+export const reportApi = {
+  load({ mode, period, from, to, feeId, q, status }) {
+    const scope = mode === 'range' ? { mode, from, to } : { mode, period };
+    const path = status === 'debt' ? '/reports/debts' : '/reports/fees';
+    return http.get(withQuery(path, { ...scope, feeId, q, status: status === 'debt' ? undefined : status }));
+  },
+};
+
 // Gom dữ liệu khoản thu về dạng { catalog, sheets } mà các trang đang dùng.
 async function loadFeeData() {
-  const [fees, charges] = await Promise.all([http.get('/fees'), http.get('/charges')]);
+  const [catalog, charges] = await Promise.all([listCatalog(), chargeApi.list()]);
   const periods = [...new Set(charges.map((charge) => charge.period))];
   const sheets = await Promise.all(periods.map((period) => http.get(`/fee-sheets/${period}`)));
   return {
-    catalog: fees.map(toFee),
+    catalog,
     sheets: Object.fromEntries(sheets.map((sheet) => [sheet.period, sheet])),
   };
 }
 
 export const feeApi = {
   list: loadFeeData,
-  async saveFee(values) {
+  listCatalog,
+  async getSheet(period) {
+    try {
+      return await http.get(`/fee-sheets/${encodeURIComponent(period)}`);
+    } catch (error) {
+      if (error.status === 404) return null;
+      throw error;
+    }
+  },
+  saveFee(values) {
     const body = {
       name: values.name.trim(),
       type: values.type,
@@ -148,20 +178,8 @@ export const feeApi = {
       end: values.end || null,
       note: values.note?.trim() || null,
     };
-    if (values.id) await http.patch(`/fees/${encodeURIComponent(values.id)}`, body);
-    else await http.post('/fees', body);
-    return loadFeeData();
+    return values.id ? http.patch(`/fees/${encodeURIComponent(values.id)}`, body) : http.post('/fees', body);
   },
   preview: (period) => http.post('/fee-sheets/preview', { period }),
-  async generate(period) {
-    await http.post('/fee-sheets', { period });
-    return loadFeeData();
-  },
-  async collect(period, householdId, feeId) {
-    const sheet = await http.get(`/fee-sheets/${period}`);
-    const line = sheet.rows.find((row) => row.householdId === householdId)?.lines.find((item) => item.feeId === feeId);
-    if (!line) throw new Error('Không tìm thấy khoản phí.');
-    await http.post(`/charges/${encodeURIComponent(line.id)}/receipt`, { method: 'Tiền mặt' });
-    return loadFeeData();
-  },
+  generate: (period) => http.post('/fee-sheets', { period }),
 };

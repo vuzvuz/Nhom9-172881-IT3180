@@ -23,7 +23,7 @@ export function validateDateRange(values) {
 export function validateResidency(values, households, residents) {
   const errors = validateDateRange(values);
   if (!residencyTypes[values.type]) errors.type = 'Loại đăng ký không hợp lệ.';
-  if (!households.some((item) => item.id === values.householdId)) errors.householdId = 'Vui lòng chọn căn hộ tồn tại.';
+  if (!households.some((item) => item.id === values.householdId && item.isActive !== false)) errors.householdId = 'Vui lòng chọn căn hộ đang hoạt động.';
   if (!values.reason?.trim()) errors.reason = 'Vui lòng nhập lý do.';
   else if (values.reason.trim().length > 1000) errors.reason = 'Lý do tối đa 1.000 ký tự.';
   if (values.type === 'temporary') Object.assign(errors, validateResident(values, households));
@@ -36,6 +36,7 @@ export function validateResidency(values, households, residents) {
 // Giả định demo: trạng thái theo lần đăng ký gần nhất, có hiệu lực ngay khi xác nhận.
 // Thời hạn chỉ là thông tin riêng; không tự sửa/xóa hồ sơ khi hết hạn.
 export function residentStatus(resident, records = []) {
+  if (resident.isResiding === false) return 'Đã chuyển đi';
   const latest = records.find((record) => record.residentId === resident.id);
   return latest ? residencyTypes[latest.type] : (resident.residencyStatus || 'Thường trú');
 }
@@ -63,6 +64,7 @@ export function createRegistration(data, values, user, id, now) {
     resident ??= { id: id + '-resident', householdId: values.householdId, fullName: values.fullName.trim(),
       birthDate: values.birthDate, nationalId, relationship: values.relationship };
   }
+  if (resident.isResiding === false) throw new Error('Nhân khẩu đã chuyển đi. Hãy cập nhật trạng thái cư trú trước.');
   if (records.some((record) => record.residentId === resident.id && record.startDate <= values.endDate && record.endDate >= values.startDate)) {
     throw new Error('Nhân khẩu đã có đăng ký trong khoảng thời gian này. Vui lòng kiểm tra lại.');
   }

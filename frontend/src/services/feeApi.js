@@ -56,7 +56,7 @@ function sampleDatabase(homes) {
 async function access(fn, write = false) {
   const ensure = authApi.capture('finance');
   // Mock đọc snapshot nội bộ sau kiểm tra quyền; không tải API hồ sơ hộ/nhân khẩu.
-  const homes = readDatabase().households;
+  const homes = readDatabase().households.filter((home) => home.isActive !== false);
   return new Promise((resolve, reject) => {
     const open = indexedDB.open(key, 1);
     let openFailure;
@@ -95,6 +95,11 @@ async function access(fn, write = false) {
 
 export const feeApi = {
   list: () => access((db) => db),
+  listCatalog: ({ q = '', type = '' } = {}) => access((db) => {
+    const term = searchText(q.trim());
+    return db.catalog.filter((fee) => (!type || fee.type === type) && searchText(fee.id + ' ' + fee.name).includes(term));
+  }),
+  getSheet: (period) => access((db) => db.sheets[period] ?? null),
   saveFee: (values) => access((db) => {
     const errors = validateFee(values, db.catalog);
     if (Object.keys(errors).length) throw Object.assign(new Error('Kiểm tra lại thông tin khoản thu.'), { fields: errors });
@@ -102,13 +107,13 @@ export const feeApi = {
       name: values.name.trim(), rate: values.type === 'required' ? Number(values.rate) : null };
     if (values.id) db.catalog = db.catalog.map((item) => item.id === fee.id ? fee : item);
     else db.catalog.push(fee);
-    return db;
+    return fee;
   }, true),
   preview: (period) => access((db, homes) => db.sheets[period] ?? buildSheet(period, db.catalog, homes)),
   generate: (period) => access((db, homes) => {
     if (db.sheets[period]) throw new Error('Bảng phí của kỳ này đã được lập.');
     db.sheets[period] = buildSheet(period, db.catalog, homes);
-    return db;
+    return db.sheets[period];
   }, true),
   collect: (period, householdId, feeId) => access((db) => {
     const user = authApi.session();
@@ -120,4 +125,20 @@ export const feeApi = {
     line.receipt = { date: new Date().toISOString(), username: user.username, collector: user.name, method: 'Tiền mặt' };
     return db;
   }, true),
+};
+
+export const chargeApi = {
+  list: ({ period, q = '', status = '' }) => access((db) => {
+    const sheet = db.sheets[period];
+    if (!sheet) return [];
+    const names = new Map(sheet.fees.map((fee) => [fee.id, fee.name]));
+    const term = searchText(q.trim());
+    const showHead = authApi.session().role === 'ADMIN';
+    return sheet.rows.filter((row) => searchText(`${row.apartmentNumber} ${showHead ? row.headName : ''}`).includes(term))
+      .flatMap(({ lines, ...row }) => lines.map((line) => ({
+        ...row, ...line, period, feeName: names.get(line.feeId),
+        status: line.receipt ? 'paid' : 'unpaid',
+      })).filter((charge) => !status || charge.status === status));
+  }),
+  collect: ({ period, householdId, feeId }) => feeApi.collect(period, householdId, feeId),
 };

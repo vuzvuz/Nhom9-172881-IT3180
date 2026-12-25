@@ -20,18 +20,25 @@ export function ageFromBirthDate(value, today = new Date()) {
   return today.getFullYear() - birth.getUTCFullYear() - (birthdayPassed ? 0 : 1);
 }
 
-export function validateHousehold(values, households) {
+export function validateHousehold(values, households, id) {
   const errors = {};
   const apartmentNumber = values.apartmentNumber.trim().toUpperCase();
 
   if (!apartmentNumber) errors.apartmentNumber = 'Vui lòng nhập số căn hộ.';
-  else if (households.some((item) => item.apartmentNumber.toUpperCase() === apartmentNumber)) {
+  else if (apartmentNumber.length > 50) errors.apartmentNumber = 'Số căn hộ tối đa 50 ký tự.';
+  else if (households.some((item) => item.id !== id && item.apartmentNumber.toUpperCase() === apartmentNumber)) {
     errors.apartmentNumber = 'Số căn hộ này đã tồn tại.';
   }
-  if (!Number.isFinite(Number(values.area)) || Number(values.area) <= 0) {
+  const area = Number(values.area);
+  if (!Number.isFinite(area) || area <= 0) {
     errors.area = 'Diện tích phải lớn hơn 0.';
+  } else if (area > 99999999.99) {
+    errors.area = 'Diện tích quá lớn.';
+  } else if (Math.abs(area * 100 - Math.round(area * 100)) > 1e-6) {
+    errors.area = 'Diện tích tối đa hai chữ số thập phân.';
   }
   if (!values.headName.trim()) errors.headName = 'Vui lòng nhập họ tên chủ hộ.';
+  else if (values.headName.trim().length > 150) errors.headName = 'Họ tên chủ hộ tối đa 150 ký tự.';
 
   return errors;
 }

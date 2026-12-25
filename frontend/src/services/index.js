@@ -1,6 +1,6 @@
 import * as backend from './backendApi.js';
 import * as mock from './mockApi.js';
-import { feeApi as mockFeeApi } from './feeApi.js';
+import { chargeApi as mockChargeApi, feeApi as mockFeeApi } from './feeApi.js';
 import { residencyApi as mockResidencyApi } from './residencyApi.js';
 import { financeView } from './permissions.js';
 import { demoPeriod } from '../data/feeDemo.js';
@@ -18,6 +18,8 @@ function guarded(api, permission, project = (value) => value) {
 export const householdApi = useMock ? mock.householdApi : guarded(backend.householdApi, 'population');
 export const residentApi = useMock ? mock.residentApi : guarded(backend.residentApi, 'population');
 export const feeApi = useMock ? mockFeeApi : guarded(backend.feeApi, 'finance', financeView);
+export const chargeApi = useMock ? mockChargeApi : guarded(backend.chargeApi, 'finance', financeView);
+export const backendReportApi = guarded(backend.reportApi, 'finance', financeView);
 export const billingHouseholdApi = useMock ? mock.billingHouseholdApi : {
   async list() {
     const db = await feeApi.list();

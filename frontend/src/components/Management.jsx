@@ -1,3 +1,7 @@
+import { Feedback } from './Feedback.jsx';
+import Modal from './Modal.jsx';
+import { useForm } from '../hooks/useForm.js';
+
 export function PageHeading({ title, description, children }) {
   return (
     <section className="page-heading">
@@ -27,4 +31,13 @@ export function FormActions({ busy, onCancel, label }) {
       </button>
     </div>
   );
+}
+export function ConfirmAction({ label, description, onClose, onConfirm, onSaved }) {
+  const form = useForm({}, () => ({}), onConfirm, onSaved);
+  return <Modal title={label} description={description} onClose={onClose} busy={form.busy}>
+    <form className="modal-form" onSubmit={form.submit}>
+      <Feedback>{form.error}</Feedback>
+      <FormActions busy={form.busy} onCancel={onClose} label={label} />
+    </form>
+  </Modal>;
 }

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useCallback, useState } from 'react';
 import { Pencil, Plus } from 'lucide-react';
 import { EmptyState, Feedback, ResourceState } from '../components/Feedback.jsx';
 import { feeType, money, periodLabel, SearchField } from '../components/FeeControls.jsx';
@@ -6,10 +6,10 @@ import { InputField, SelectField } from '../components/Fields.jsx';
 import { DataTable, FormActions, PageHeading } from '../components/Management.jsx';
 import Modal from '../components/Modal.jsx';
 import { useForm } from '../hooks/useForm.js';
+import { useDebouncedValue } from '../hooks/useDebouncedValue.js';
 import { useResources } from '../hooks/useResources.js';
 import { validateFee } from '../services/feeApi.js';
 import { feeApi } from '../services/index.js';
-import { searchText } from '../utils/format.js';
 
 const blank = { name: '', type: 'required', rate: '', start: '', end: '', note: '' };
 
@@ -38,16 +38,17 @@ function FeeForm({ fee, catalog, onClose, onSaved }) {
 }
 
 export default function FeeCatalog() {
-  const resource = useResources(feeApi.list);
   const [query, setQuery] = useState('');
   const [type, setType] = useState('');
   const [edit, setEdit] = useState(null);
   const [notice, setNotice] = useState('');
-  const catalog = resource.data?.catalog ?? [];
-  const filtered = catalog.filter((fee) => (!type || fee.type === type) && searchText(fee.id + ' ' + fee.name).includes(searchText(query.trim())));
+  const q = useDebouncedValue(query.trim());
+  const load = useCallback(() => feeApi.listCatalog({ q, type }), [q, type]);
+  const resource = useResources(load);
+  const catalog = resource.data ?? [];
 
-  function saved(db) {
-    resource.update(() => db);
+  function saved() {
+    resource.retry();
     setNotice(edit.id ? 'Đã cập nhật khoản thu.' : 'Đã thêm khoản thu.');
     setQuery(''); setType(''); setEdit(null);
   }
@@ -65,15 +66,15 @@ export default function FeeCatalog() {
         </SelectField>
       </div>
       <ResourceState {...resource}>
-        {filtered.length ? <DataTable label="Danh sách khoản thu" columns={['Mã', 'Tên khoản thu', 'Loại', 'Đơn giá / m² / tháng', 'Thời gian áp dụng', 'Thao tác']}>
-          {filtered.map((fee) => <tr key={fee.id}>
+        {catalog.length ? <DataTable label="Danh sách khoản thu" columns={['Mã', 'Tên khoản thu', 'Loại', 'Đơn giá / m² / tháng', 'Thời gian áp dụng', 'Thao tác']}>
+          {catalog.map((fee) => <tr key={fee.id}>
             <td>{fee.id}</td><th scope="row">{fee.name}</th><td>{feeType(fee.type)}</td>
             <td>{fee.rate === null ? 'Tùy tâm' : money(fee.rate)}</td>
             <td>{fee.start || fee.end ? [fee.start && 'Từ ' + periodLabel(fee.start), fee.end && 'đến ' + periodLabel(fee.end)].filter(Boolean).join(' ') : 'Mọi kỳ'}</td>
             <td><button className="icon-button" aria-label={'Sửa ' + fee.name} onClick={() => setEdit(fee)}><Pencil size={16} /></button></td>
           </tr>)}
         </DataTable> : <EmptyState title="Không có khoản thu phù hợp" description="Thử đổi bộ lọc hoặc thêm khoản thu." />}
-        <div className="table-footer">{filtered.length} khoản thu</div>
+        <div className="table-footer">{catalog.length} khoản thu</div>
       </ResourceState>
     </section>
     {edit && <FeeForm fee={edit} catalog={catalog} onClose={() => setEdit(null)} onSaved={saved} />}

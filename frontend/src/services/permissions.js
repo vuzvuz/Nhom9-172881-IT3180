@@ -1,7 +1,7 @@
 export const roleLabels = Object.freeze({ ADMIN: 'Quản trị viên', MANAGER: 'Ban quản trị', TREASURER: 'Thủ quỹ' });
 
 const grants = Object.freeze({
-  ADMIN: ['dashboard', 'population', 'finance', 'account'],
+  ADMIN: ['dashboard', 'population', 'finance', 'account', 'manageAccounts'],
   MANAGER: ['dashboard', 'population', 'account'],
   TREASURER: ['dashboard', 'finance', 'account'],
 });
@@ -16,6 +16,7 @@ export const routePermissions = Object.freeze({
   '/thu-phi': 'finance',
   '/bao-cao': 'finance',
   '/tai-khoan': 'account',
+  '/quan-ly-tai-khoan': 'manageAccounts',
   '/doi-mat-khau': 'account',
 });
 
