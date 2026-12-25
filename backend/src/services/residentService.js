@@ -53,7 +53,6 @@ async function validate(body) {
   const input = body ?? {};
   const householdId = String(input.householdId ?? "").trim();
   const { fields, values } = validateResidentFields(input);
-
   if (!householdId) {
     fields.householdId = "Hộ gia đình là bắt buộc";
   } else {
@@ -61,16 +60,17 @@ async function validate(body) {
       "SELECT 1 FROM households WHERE id = ? AND is_active = 1",
       [householdId]
     );
-    if (!rows.length) fields.householdId = "Hộ gia đình không tồn tại hoặc đã ngừng hoạt động";
+    if (!rows.length) {
+      fields.householdId = "Hộ gia đình không tồn tại hoặc đã ngừng hoạt động";
+    }
   }
-
   if (Object.keys(fields).length) {
     throw new AppError(422, "Dữ liệu không hợp lệ", fields);
   }
   return { householdId, ...values };
 }
 
-async function checkNationalIdDuplicate(nationalId, excludeId = null) {
+async function checkNationalIdDuplicate(nationalId, excludeId = null, conn = pool) {
   if (!nationalId) return;
   let sql = "SELECT id FROM residents WHERE national_id = ?";
   const params = [nationalId];
@@ -79,10 +79,10 @@ async function checkNationalIdDuplicate(nationalId, excludeId = null) {
     params.push(excludeId);
   }
   sql += " LIMIT 1";
-  const [rows] = await pool.query(sql, params);
+  const [rows] = await conn.query(sql, params);
   if (rows.length) {
     throw new AppError(409, "Số CCCD đã được sử dụng", {
-      nationalId: "Số CCCD này đã thuộc về nhân khẩu khác"
+      nationalId: "Số CCCD này đã thuộc về nhân khẩu khác",
     });
   }
 }
@@ -110,7 +110,6 @@ async function list(householdId, { includeMovedOut = true } = {}) {
   const id = String(householdId ?? "").trim();
   const conditions = [];
   const params = [];
-
   if (id) {
     conditions.push("r.household_id = ?");
     params.push(id);
@@ -118,9 +117,11 @@ async function list(householdId, { includeMovedOut = true } = {}) {
   if (!includeMovedOut) {
     conditions.push("r.is_residing = 1");
   }
-
   const where = conditions.length ? `WHERE ${conditions.join(" AND ")}` : "";
-  const [rows] = await pool.query(`${SELECT} ${where} ORDER BY r.created_at DESC`, params);
+  const [rows] = await pool.query(
+    `${SELECT} ${where} ORDER BY r.created_at DESC`,
+    params
+  );
   return rows.map(formatResident);
 }
 
@@ -128,7 +129,6 @@ async function listForExport({ householdId = "", q = "", residencyStatus = "" } 
   const hid = String(householdId ?? "").trim();
   const statusFilter = String(residencyStatus ?? "").trim();
   const keyword = normalizeText(q);
-
   const sql = `
     SELECT r.id,
            r.household_id AS householdId,
@@ -146,12 +146,13 @@ async function listForExport({ householdId = "", q = "", residencyStatus = "" } 
     ORDER BY h.apartment_number ASC, r.full_name ASC
   `;
   const [rows] = await pool.query(sql, hid ? [hid] : []);
-
   return rows.map(formatResident).filter((row) => {
     if (statusFilter && row.residencyStatus !== statusFilter) return false;
     if (
       keyword &&
-      !normalizeText(`${row.apartmentNumber} ${row.headName} ${row.fullName} ${row.nationalId}`).includes(keyword)
+      !normalizeText(
+        `${row.apartmentNumber} ${row.headName} ${row.fullName} ${row.nationalId}`
+      ).includes(keyword)
     ) {
       return false;
     }
@@ -159,41 +160,115 @@ async function listForExport({ householdId = "", q = "", residencyStatus = "" } 
   });
 }
 
-async function create(body) {
+async function create(body, actor) {
   const d = await validate(body);
-  await checkNationalIdDuplicate(d.nationalId);
   const id = crypto.randomUUID();
+  const connection = await pool.getConnection();
   try {
-    await pool.query(
-      `INSERT INTO residents (id, household_id, full_name, birth_date, national_id, relationship, is_residing)
+    await connection.beginTransaction();
+    await checkNationalIdDuplicate(d.nationalId, null, connection);
+    await connection.query(
+      `INSERT INTO residents
+        (id, household_id, full_name, birth_date, national_id, relationship, is_residing)
        VALUES (?, ?, ?, ?, ?, ?, 1)`,
-      [id, d.householdId, d.fullName, d.birthDate, d.nationalId || null, d.relationship]
+      [
+        id,
+        d.householdId,
+        d.fullName,
+        d.birthDate,
+        d.nationalId || null,
+        d.relationship,
+      ]
     );
+    const [rows] = await connection.query(`${SELECT} WHERE r.id = ?`, [id]);
+    const after = formatResident(rows[0]);
+    await logAction(connection, {
+      actor,
+      action: "CREATE_RESIDENT",
+      entityType: "resident",
+      entityId: id,
+      details: {
+        after: {
+          id: after.id,
+          householdId: after.householdId,
+          fullName: after.fullName,
+          birthDate: after.birthDate,
+          relationship: after.relationship,
+        },
+      },
+    });
+    await connection.commit();
+    return after;
   } catch (error) {
+    await connection.rollback();
     handleDuplicateNationalId(error, d.nationalId);
+  } finally {
+    connection.release();
   }
-  const [rows] = await pool.query(`${SELECT} WHERE r.id = ?`, [id]);
-  return formatResident(rows[0]);
 }
 
-async function update(id, body) {
-  const [exists] = await pool.query("SELECT 1 FROM residents WHERE id = ?", [id]);
-  if (!exists.length) throw new AppError(404, "Không tìm thấy nhân khẩu");
-
-  const d = await validate(body);
-  await checkNationalIdDuplicate(d.nationalId, id);
+async function update(id, body, actor) {
+  const connection = await pool.getConnection();
+  let nationalId = null;
   try {
-    await pool.query(
-      `UPDATE residents
-       SET household_id = ?, full_name = ?, birth_date = ?, national_id = ?, relationship = ?
-       WHERE id = ?`,
-      [d.householdId, d.fullName, d.birthDate, d.nationalId || null, d.relationship, id]
+    await connection.beginTransaction();
+    const [exists] = await connection.query(
+      `${SELECT} WHERE r.id = ? FOR UPDATE`,
+      [id]
     );
+    if (!exists.length) {
+      throw new AppError(404, "Không tìm thấy nhân khẩu");
+    }
+    const before = formatResident(exists[0]);
+    const d = await validate(body);
+    nationalId = d.nationalId;
+    await checkNationalIdDuplicate(d.nationalId, id, connection);
+    await connection.query(
+      `UPDATE residents
+       SET household_id = ?, full_name = ?, birth_date = ?,
+           national_id = ?, relationship = ?
+       WHERE id = ?`,
+      [
+        d.householdId,
+        d.fullName,
+        d.birthDate,
+        d.nationalId || null,
+        d.relationship,
+        id,
+      ]
+    );
+    const [rows] = await connection.query(`${SELECT} WHERE r.id = ?`, [id]);
+    const after = formatResident(rows[0]);
+    await logAction(connection, {
+      actor,
+      action: "UPDATE_RESIDENT",
+      entityType: "resident",
+      entityId: id,
+      details: {
+        before: {
+          id: before.id,
+          householdId: before.householdId,
+          fullName: before.fullName,
+          birthDate: before.birthDate,
+          relationship: before.relationship,
+        },
+        after: {
+          id: after.id,
+          householdId: after.householdId,
+          fullName: after.fullName,
+          birthDate: after.birthDate,
+          relationship: after.relationship,
+        },
+      },
+    });
+    await connection.commit();
+    return after;
   } catch (error) {
-    handleDuplicateNationalId(error, d.nationalId);
+    await connection.rollback();
+    handleDuplicateNationalId(error, nationalId);
+  } finally {
+    connection.release();
   }
-  const [rows] = await pool.query(`${SELECT} WHERE r.id = ?`, [id]);
-  return formatResident(rows[0]);
 }
 
 /**
@@ -205,23 +280,26 @@ async function setResiding(id, isResiding, actor) {
       isResiding: "isResiding phải là true hoặc false.",
     });
   }
-
   const conn = await pool.getConnection();
   try {
     await conn.beginTransaction();
     const [existing] = await conn.query(
-      "SELECT id, household_id AS householdId, full_name AS fullName, is_residing AS isResiding FROM residents WHERE id = ? FOR UPDATE",
+      `SELECT id,
+              household_id AS householdId,
+              full_name AS fullName,
+              is_residing AS isResiding
+       FROM residents
+       WHERE id = ?
+       FOR UPDATE`,
       [id]
     );
     if (!existing.length) {
       throw new AppError(404, "Không tìm thấy nhân khẩu.");
     }
-
-    await conn.query("UPDATE residents SET is_residing = ? WHERE id = ?", [
-      isResiding ? 1 : 0,
-      id,
-    ]);
-
+    await conn.query(
+      "UPDATE residents SET is_residing = ? WHERE id = ?",
+      [isResiding ? 1 : 0, id]
+    );
     if (actor) {
       await logAction(conn, {
         actor,
@@ -235,13 +313,12 @@ async function setResiding(id, isResiding, actor) {
         },
       });
     }
-
-    await conn.commit();
     const [rows] = await conn.query(`${SELECT} WHERE r.id = ?`, [id]);
+    await conn.commit();
     return formatResident(rows[0]);
-  } catch (err) {
+  } catch (error) {
     await conn.rollback();
-    throw err;
+    throw error;
   } finally {
     conn.release();
   }

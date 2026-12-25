@@ -1,6 +1,7 @@
 const authService = require("../services/authService");
 const asyncHandler = require("../utils/asyncHandler");
 const { normalizeRole } = require("../middlewares/authMiddleware");
+const { destroyUserSessions } = require("../utils/sessionUtils");
 
 // DB và session lưu role chữ thường; frontend nhận role chữ hoa.
 function toUserResponse(user) {
@@ -33,21 +34,29 @@ exports.session = (req, res) => {
     });
   }
   if (!normalizeRole(user.role)) {
-    return res.status(403).json({ message: "Tài khoản chưa được phân quyền hợp lệ." });
+    return res.status(403).json({
+      message: "Tài khoản chưa được phân quyền hợp lệ."
+    });
   }
   res.status(200).json(toUserResponse(user));
 };
 
-exports.logout = (req, res, next) => {
+exports.logout = asyncHandler(async (req, res, next) => {
+  await authService.logout(req.session.user);
   req.session.destroy((err) => {
     if (err) return next(err);
-
     res.clearCookie("connect.sid");
     res.status(204).end();
   });
-};
+});
 
 exports.changePassword = asyncHandler(async (req, res) => {
-  await authService.changePassword(req.session.user.id, req.body);
+  const user = req.session.user;
+  await authService.changePassword(user.id, req.body, user);
+  await destroyUserSessions(
+    user.id,
+    req.app.locals.sessionStore,
+    req.sessionID
+  );
   res.status(204).end();
 });

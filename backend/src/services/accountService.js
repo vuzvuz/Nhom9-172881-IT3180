@@ -2,6 +2,7 @@ const crypto = require("crypto");
 const bcrypt = require("bcryptjs");
 const pool = require("../config/database");
 const AppError = require("../utils/AppError");
+const { logAction } = require("../services/auditService");
 const VALID_ROLES = ["admin", "manager", "treasurer"];
 const SELECT = `
   SELECT id, username, name, role,
@@ -87,30 +88,47 @@ async function list(q, role, status) {
   return rows.map(toAccountResponse);
 }
 
-async function create(body) {
+async function create(body, actor) {
   const data = validateCreate(body);
   const id = crypto.randomUUID();
   const passwordHash = await bcrypt.hash(data.password, 10);
+  const connection = await pool.getConnection();
   try {
-    await pool.query(
+    await connection.beginTransaction();
+    await connection.query(
       `INSERT INTO accounts
         (id, username, password_hash, name, role)
        VALUES (?, ?, ?, ?, ?)`,
       [id, data.username, passwordHash, data.name, data.role]
     );
+    await logAction(connection, {
+      actor,
+      action: "CREATE_ACCOUNT",
+      entityType: "account",
+      entityId: id,
+      details: {
+        username: data.username,
+        name: data.name,
+        role: data.role
+      }
+    });
+    await connection.commit();
   } catch (error) {
+    await connection.rollback();
     if (error.code === "ER_DUP_ENTRY") {
       throw new AppError(409, "Tên đăng nhập đã tồn tại", {
         username: "Tên đăng nhập đã tồn tại"
       });
     }
     throw error;
+  } finally {
+    connection.release();
   }
   const [rows] = await pool.query(`${SELECT} WHERE id = ?`, [id]);
   return toAccountResponse(rows[0]);
 }
 
-async function updateStatus(id, body, currentUserId) {
+async function updateStatus(id, body, currentUserId, actor) {
   const isActive = body?.isActive;
   if (![true, false, 0, 1].includes(isActive)) {
     throw new AppError(422, "Dữ liệu không hợp lệ", {
@@ -121,24 +139,48 @@ async function updateStatus(id, body, currentUserId) {
   if (String(id) === String(currentUserId) && active === 0) {
     throw new AppError(422, "Bạn không thể tự vô hiệu hóa tài khoản của mình");
   }
-  const [exists] = await pool.query(
-    "SELECT id FROM accounts WHERE id = ?",
-    [id]
-  );
-  if (!exists.length) {
-    throw new AppError(404, "Không tìm thấy tài khoản");
+  const connection = await pool.getConnection();
+  try {
+    await connection.beginTransaction();
+    const [exists] = await connection.query(
+      "SELECT id, username, is_active FROM accounts WHERE id = ? FOR UPDATE",
+      [id]
+    );
+    if (!exists.length) {
+      throw new AppError(404, "Không tìm thấy tài khoản");
+    }
+    const previousStatus = Number(exists[0].is_active);
+    await connection.query(
+      `UPDATE accounts
+       SET is_active = ?, failed_attempts = 0, locked_until = NULL
+       WHERE id = ?`,
+      [active, id]
+    );
+    if (previousStatus !== active) {
+      await logAction(connection, {
+        actor,
+        action: active === 1 ? "ACTIVATE_ACCOUNT" : "DEACTIVATE_ACCOUNT",
+        entityType: "account",
+        entityId: id,
+        details: {
+          username: exists[0].username,
+          before: { isActive: previousStatus === 1 },
+          after: { isActive: active === 1 }
+        }
+      });
+    }
+    await connection.commit();
+  } catch (error) {
+    await connection.rollback();
+    throw error;
+  } finally {
+    connection.release();
   }
-  await pool.query(
-    `UPDATE accounts
-     SET is_active = ?, failed_attempts = 0, locked_until = NULL
-     WHERE id = ?`,
-    [active, id]
-  );
   const [rows] = await pool.query(`${SELECT} WHERE id = ?`, [id]);
   return toAccountResponse(rows[0]);
 }
 
-async function resetPassword(id, body) {
+async function resetPassword(id, body, actor) {
   const { newPassword, confirmPassword } = body ?? {};
   const fields = {};
   if (!newPassword || String(newPassword).length < 8) {
@@ -150,20 +192,39 @@ async function resetPassword(id, body) {
   if (Object.keys(fields).length) {
     throw new AppError(422, "Dữ liệu không hợp lệ", fields);
   }
-  const [exists] = await pool.query(
-    "SELECT id FROM accounts WHERE id = ?",
-    [id]
-  );
-  if (!exists.length) {
-    throw new AppError(404, "Không tìm thấy tài khoản");
+  const connection = await pool.getConnection();
+  try {
+    await connection.beginTransaction();
+    const [exists] = await connection.query(
+      "SELECT id, username FROM accounts WHERE id = ? FOR UPDATE",
+      [id]
+    );
+    if (!exists.length) {
+      throw new AppError(404, "Không tìm thấy tài khoản");
+    }
+    const passwordHash = await bcrypt.hash(String(newPassword), 10);
+    await connection.query(
+      `UPDATE accounts
+       SET password_hash = ?, failed_attempts = 0, locked_until = NULL
+       WHERE id = ?`,
+      [passwordHash, id]
+    );
+    await logAction(connection, {
+      actor,
+      action: "RESET_ACCOUNT_PASSWORD",
+      entityType: "account",
+      entityId: id,
+      details: {
+        username: exists[0].username
+      }
+    });
+    await connection.commit();
+  } catch (error) {
+    await connection.rollback();
+    throw error;
+  } finally {
+    connection.release();
   }
-  const passwordHash = await bcrypt.hash(String(newPassword), 10);
-  await pool.query(
-    `UPDATE accounts
-     SET password_hash = ?, failed_attempts = 0, locked_until = NULL
-     WHERE id = ?`,
-    [passwordHash, id]
-  );
 }
 
 module.exports = {list, create, updateStatus, resetPassword};

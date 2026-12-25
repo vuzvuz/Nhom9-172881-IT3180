@@ -1,11 +1,17 @@
-
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const bcrypt = require("bcryptjs");
 const path = require("node:path");
 
+const ACTOR = {
+  id: "acc-1",
+  username: "admin",
+};
+
 function withMockedPool(mockPool) {
   const dbPath = path.resolve(__dirname, "../src/config/database.js");
+  const auditPath = path.resolve(__dirname, "../src/services/auditService.js");
+  const servicePath = path.resolve(__dirname, "../src/services/authService.js");
 
   require.cache[dbPath] = {
     id: dbPath,
@@ -14,16 +20,26 @@ function withMockedPool(mockPool) {
     exports: mockPool,
   };
 
-  delete require.cache[
-    path.resolve(__dirname, "../src/services/authService.js")
-  ];
+  require.cache[auditPath] = {
+    id: auditPath,
+    filename: auditPath,
+    loaded: true,
+    exports: {
+      async logAction(connection, data) {
+        connection.auditLogs.push(data);
+      },
+    },
+  };
+
+  delete require.cache[servicePath];
+
+  return require("../src/services/authService");
 }
 
-function createLoginPool(account) {
-  const state = account ? { ...account } : null;
-
-  const connection = {
+function createConnection(queryHandler) {
+  return {
     queries: [],
+    auditLogs: [],
     committed: false,
     rolledBack: false,
     released: false,
@@ -42,35 +58,51 @@ function createLoginPool(account) {
       this.released = true;
     },
 
-    async query(sql, params) {
+    async query(sql, params = []) {
       this.queries.push({ sql, params });
-
-      if (sql.includes("FROM accounts") && sql.includes("FOR UPDATE")) {
-        return [state ? [{ ...state }] : []];
-      }
-
-      if (sql.includes("SET failed_attempts = 0, locked_until = NULL")) {
-        state.failed_attempts = 0;
-        state.locked_until = null;
-        state.is_locked = 0;
-        return [{ affectedRows: 1 }];
-      }
-
-      if (sql.includes("SET failed_attempts = 5")) {
-        state.failed_attempts = 5;
-        state.locked_until = new Date(Date.now() + 10 * 60 * 1000);
-        state.is_locked = 1;
-        return [{ affectedRows: 1 }];
-      }
-
-      if (sql.includes("SET failed_attempts = ?")) {
-        state.failed_attempts = params[0];
-        return [{ affectedRows: 1 }];
-      }
-
-      throw new Error(`Unexpected SQL: ${sql}`);
+      return queryHandler(sql, params, this);
     },
   };
+}
+
+function createLoginPool(account) {
+  const state = account ? { ...account } : null;
+
+  const connection = createConnection((sql, params) => {
+    if (sql.includes("FROM accounts") && sql.includes("FOR UPDATE")) {
+      if (!state) return [[]];
+
+      const isLocked =
+        state.locked_until !== null &&
+        new Date(state.locked_until).getTime() > Date.now();
+
+      return [[
+        {
+          ...state,
+          is_locked: isLocked ? 1 : 0,
+        },
+      ]];
+    }
+
+    if (sql.includes("SET failed_attempts = 0, locked_until = NULL")) {
+      state.failed_attempts = 0;
+      state.locked_until = null;
+      return [{ affectedRows: 1 }];
+    }
+
+    if (sql.includes("SET failed_attempts = 5")) {
+      state.failed_attempts = 5;
+      state.locked_until = new Date(Date.now() + 10 * 60 * 1000);
+      return [{ affectedRows: 1 }];
+    }
+
+    if (sql.includes("SET failed_attempts = ?")) {
+      state.failed_attempts = params[0];
+      return [{ affectedRows: 1 }];
+    }
+
+    throw new Error(`Unexpected SQL: ${sql}`);
+  });
 
   return {
     state,
@@ -79,6 +111,35 @@ function createLoginPool(account) {
       async getConnection() {
         return connection;
       },
+    },
+  };
+}
+
+function createPasswordPool(passwordHash) {
+  let updatedHash = null;
+
+  const connection = createConnection((sql, params) => {
+    if (sql.includes("SELECT password_hash FROM accounts")) {
+      return [passwordHash ? [{ password_hash: passwordHash }] : []];
+    }
+
+    if (sql.includes("UPDATE accounts SET password_hash")) {
+      updatedHash = params[0];
+      return [{ affectedRows: 1 }];
+    }
+
+    throw new Error(`Unexpected SQL: ${sql}`);
+  });
+
+  return {
+    connection,
+    pool: {
+      async getConnection() {
+        return connection;
+      },
+    },
+    get updatedHash() {
+      return updatedHash;
     },
   };
 }
@@ -93,7 +154,15 @@ function validAccount(overrides = {}) {
     is_active: 1,
     failed_attempts: 0,
     locked_until: null,
-    is_locked: 0,
+    ...overrides,
+  };
+}
+
+function validPasswordBody(overrides = {}) {
+  return {
+    currentPassword: "oldpassword",
+    newPassword: "newpassword",
+    confirmPassword: "newpassword",
     ...overrides,
   };
 }
@@ -102,14 +171,11 @@ function validAccount(overrides = {}) {
 
 test("authService.login returns user when credentials are correct", async () => {
   const passwordHash = await bcrypt.hash("password123", 10);
-
   const { pool, connection } = createLoginPool(
     validAccount({ password_hash: passwordHash })
   );
 
-  withMockedPool(pool);
-  const authService = require("../src/services/authService");
-
+  const authService = withMockedPool(pool);
   const user = await authService.login(" admin ", "password123");
 
   assert.deepEqual(user, {
@@ -120,19 +186,19 @@ test("authService.login returns user when credentials are correct", async () => 
   });
 
   assert.equal(connection.committed, true);
-  assert.equal(connection.released, true);
   assert.equal(connection.rolledBack, false);
+  assert.equal(connection.released, true);
+  assert.equal(connection.auditLogs.length, 1);
+  assert.equal(connection.auditLogs[0].action, "LOGIN");
 });
 
 test("authService.login rejects incorrect username or password with 401", async (t) => {
   const passwordHash = await bcrypt.hash("password123", 10);
-
   const { pool, state } = createLoginPool(
     validAccount({ password_hash: passwordHash })
   );
 
-  withMockedPool(pool);
-  const authService = require("../src/services/authService");
+  const authService = withMockedPool(pool);
 
   await t.test("wrong password", async () => {
     await assert.rejects(
@@ -145,9 +211,7 @@ test("authService.login rejects incorrect username or password with 401", async 
 
   await t.test("unknown username", async () => {
     const unknownPool = createLoginPool(null);
-
-    withMockedPool(unknownPool.pool);
-    const unknownAuthService = require("../src/services/authService");
+    const unknownAuthService = withMockedPool(unknownPool.pool);
 
     await assert.rejects(
       () => unknownAuthService.login("unknown", "password123"),
@@ -161,13 +225,11 @@ test("authService.login rejects incorrect username or password with 401", async 
 
 test("authService.login rejects missing username or password with 401", async (t) => {
   const passwordHash = await bcrypt.hash("password123", 10);
-
   const { pool } = createLoginPool(
     validAccount({ password_hash: passwordHash })
   );
 
-  withMockedPool(pool);
-  const authService = require("../src/services/authService");
+  const authService = withMockedPool(pool);
 
   await t.test("no username and no password", async () => {
     await assert.rejects(
@@ -196,8 +258,7 @@ test("authService.login rejects disabled account with 403", async () => {
     validAccount({ is_active: 0 })
   );
 
-  withMockedPool(pool);
-  const authService = require("../src/services/authService");
+  const authService = withMockedPool(pool);
 
   await assert.rejects(
     () => authService.login("admin", "password123"),
@@ -212,13 +273,11 @@ test("authService.login rejects disabled account with 403", async () => {
 
 test("authService.login increments failed attempts for incorrect passwords", async () => {
   const passwordHash = await bcrypt.hash("password123", 10);
-
   const { pool, state, connection } = createLoginPool(
     validAccount({ password_hash: passwordHash })
   );
 
-  withMockedPool(pool);
-  const authService = require("../src/services/authService");
+  const authService = withMockedPool(pool);
 
   await assert.rejects(
     () => authService.login("admin", "wrongpassword"),
@@ -233,7 +292,6 @@ test("authService.login increments failed attempts for incorrect passwords", asy
 
 test("authService.login locks account after the fifth incorrect password", async () => {
   const passwordHash = await bcrypt.hash("password123", 10);
-
   const { pool, state, connection } = createLoginPool(
     validAccount({
       password_hash: passwordHash,
@@ -241,20 +299,22 @@ test("authService.login locks account after the fifth incorrect password", async
     })
   );
 
-  withMockedPool(pool);
-  const authService = require("../src/services/authService");
+  const authService = withMockedPool(pool);
 
   await assert.rejects(
     () => authService.login("admin", "wrongpassword"),
-    (err) => err.status === 423
-      && /5 lần/.test(err.message)
-      && /10 phút/.test(err.message)
+    (err) =>
+      err.status === 423 &&
+      /5 lần/.test(err.message) &&
+      /10 phút/.test(err.message)
   );
 
   assert.equal(state.failed_attempts, 5);
   assert.ok(state.locked_until instanceof Date);
   assert.equal(connection.committed, true);
   assert.equal(connection.released, true);
+  assert.equal(connection.auditLogs.length, 1);
+  assert.equal(connection.auditLogs[0].action, "ACCOUNT_LOCKED");
 });
 
 test("authService.login rejects an account that is still locked", async () => {
@@ -262,12 +322,10 @@ test("authService.login rejects an account that is still locked", async () => {
     validAccount({
       failed_attempts: 5,
       locked_until: new Date(Date.now() + 5 * 60 * 1000),
-      is_locked: 1,
     })
   );
 
-  withMockedPool(pool);
-  const authService = require("../src/services/authService");
+  const authService = withMockedPool(pool);
 
   await assert.rejects(
     () => authService.login("admin", "password123"),
@@ -287,18 +345,15 @@ test("authService.login rejects an account that is still locked", async () => {
 
 test("authService.login resets expired lock before checking password", async () => {
   const passwordHash = await bcrypt.hash("password123", 10);
-
   const { pool, state, connection } = createLoginPool(
     validAccount({
       password_hash: passwordHash,
       failed_attempts: 5,
       locked_until: new Date(Date.now() - 60 * 1000),
-      is_locked: 0,
     })
   );
 
-  withMockedPool(pool);
-  const authService = require("../src/services/authService");
+  const authService = withMockedPool(pool);
 
   await assert.rejects(
     () => authService.login("admin", "wrongpassword"),
@@ -313,7 +368,6 @@ test("authService.login resets expired lock before checking password", async () 
 
 test("authService.login resets failed attempts after successful login", async () => {
   const passwordHash = await bcrypt.hash("password123", 10);
-
   const { pool, state, connection } = createLoginPool(
     validAccount({
       password_hash: passwordHash,
@@ -321,9 +375,7 @@ test("authService.login resets failed attempts after successful login", async ()
     })
   );
 
-  withMockedPool(pool);
-  const authService = require("../src/services/authService");
-
+  const authService = withMockedPool(pool);
   const user = await authService.login("admin", "password123");
 
   assert.deepEqual(user, {
@@ -343,45 +395,39 @@ test("authService.login resets failed attempts after successful login", async ()
 
 test("authService.changePassword updates the password hash", async () => {
   const oldHash = await bcrypt.hash("oldpassword", 10);
-  let updatedHash;
+  const mock = createPasswordPool(oldHash);
+  const authService = withMockedPool(mock.pool);
 
-  const pool = {
-    async query(sql, params) {
-      if (sql.includes("SELECT password_hash FROM accounts")) {
-        return [[{ password_hash: oldHash }]];
-      }
+  await authService.changePassword(
+    "acc-1",
+    validPasswordBody(),
+    ACTOR
+  );
 
-      if (sql.includes("UPDATE accounts SET password_hash")) {
-        updatedHash = params[0];
-        return [{ affectedRows: 1 }];
-      }
+  assert.ok(mock.updatedHash);
+  assert.equal(
+    await bcrypt.compare("newpassword", mock.updatedHash),
+    true
+  );
 
-      throw new Error(`Unexpected SQL: ${sql}`);
-    },
-  };
-
-  withMockedPool(pool);
-  const authService = require("../src/services/authService");
-
-  await authService.changePassword("acc-1", {
-    currentPassword: "oldpassword",
-    newPassword: "newpassword",
-    confirmPassword: "newpassword",
-  });
-
-  assert.ok(updatedHash);
-  assert.equal(await bcrypt.compare("newpassword", updatedHash), true);
+  assert.equal(mock.connection.committed, true);
+  assert.equal(mock.connection.rolledBack, false);
+  assert.equal(mock.connection.released, true);
+  assert.equal(mock.connection.auditLogs.length, 1);
+  assert.equal(
+    mock.connection.auditLogs[0].action,
+    "CHANGE_PASSWORD"
+  );
 });
 
 test("authService.changePassword rejects invalid input with 422", async () => {
   const pool = {
-    async query() {
+    async getConnection() {
       throw new Error("Database should not be queried for invalid input");
     },
   };
 
-  withMockedPool(pool);
-  const authService = require("../src/services/authService");
+  const authService = withMockedPool(pool);
 
   await assert.rejects(
     () => authService.changePassword("acc-1", {
@@ -412,114 +458,98 @@ test("authService.changePassword rejects invalid input with 422", async () => {
 });
 
 test("authService.changePassword rejects missing account and incorrect current password", async (t) => {
-  const missingPool = {
-    async query() {
-      return [[]];
-    },
-  };
-
-  withMockedPool(missingPool);
-  let authService = require("../src/services/authService");
+  const missingPool = createPasswordPool(null);
+  const missingAuthService = withMockedPool(missingPool.pool);
 
   await t.test("account does not exist", async () => {
     await assert.rejects(
-      () => authService.changePassword("missing", {
-        currentPassword: "oldpassword",
-        newPassword: "newpassword",
-        confirmPassword: "newpassword",
-      }),
+      () => missingAuthService.changePassword(
+        "missing",
+        validPasswordBody(),
+        ACTOR
+      ),
       (err) => err.status === 401
     );
+
+    assert.equal(missingPool.connection.rolledBack, true);
+    assert.equal(missingPool.connection.released, true);
   });
 
   const passwordHash = await bcrypt.hash("actualpassword", 10);
-
-  const existingPool = {
-    async query() {
-      return [[{ password_hash: passwordHash }]];
-    },
-  };
-
-  withMockedPool(existingPool);
-  authService = require("../src/services/authService");
+  const existingPool = createPasswordPool(passwordHash);
+  const existingAuthService = withMockedPool(existingPool.pool);
 
   await t.test("current password is incorrect", async () => {
     await assert.rejects(
-      () => authService.changePassword("acc-1", {
-        currentPassword: "wrongpassword",
-        newPassword: "newpassword",
-        confirmPassword: "newpassword",
-      }),
-      (err) => err.status === 422 && Boolean(err.fields?.currentPassword)
+      () => existingAuthService.changePassword(
+        "acc-1",
+        validPasswordBody({ currentPassword: "wrongpassword" }),
+        ACTOR
+      ),
+      (err) =>
+        err.status === 422 &&
+        Boolean(err.fields?.currentPassword)
     );
+
+    assert.equal(existingPool.connection.rolledBack, true);
+    assert.equal(existingPool.connection.released, true);
   });
 });
 
 test("authService.changePassword enforces the 8-character minimum", async (t) => {
   const oldHash = await bcrypt.hash("oldpassword", 10);
-  let updated = false;
-
-  const pool = {
-    async query(sql) {
-      if (sql.includes("SELECT password_hash FROM accounts")) {
-        return [[{ password_hash: oldHash }]];
-      }
-
-      if (sql.includes("UPDATE accounts SET password_hash")) {
-        updated = true;
-        return [{ affectedRows: 1 }];
-      }
-
-      throw new Error(`Unexpected SQL: ${sql}`);
-    },
-  };
-
-  withMockedPool(pool);
-  const authService = require("../src/services/authService");
+  const mock = createPasswordPool(oldHash);
+  const authService = withMockedPool(mock.pool);
 
   await t.test("7 characters is rejected", async () => {
-    updated = false;
-
     await assert.rejects(
-      () => authService.changePassword("acc-1", {
-        currentPassword: "oldpassword",
-        newPassword: "1234567",
-        confirmPassword: "1234567",
-      }),
+      () => authService.changePassword(
+        "acc-1",
+        validPasswordBody({
+          newPassword: "1234567",
+          confirmPassword: "1234567",
+        }),
+        ACTOR
+      ),
       (err) => err.status === 422 && Boolean(err.fields?.newPassword)
     );
 
-    assert.equal(updated, false);
+    assert.equal(mock.updatedHash, null);
   });
 
   await t.test("8 characters is accepted", async () => {
-    updated = false;
+    await authService.changePassword(
+      "acc-1",
+      validPasswordBody({
+        newPassword: "12345678",
+        confirmPassword: "12345678",
+      }),
+      ACTOR
+    );
 
-    await authService.changePassword("acc-1", {
-      currentPassword: "oldpassword",
-      newPassword: "12345678",
-      confirmPassword: "12345678",
-    });
-
-    assert.equal(updated, true);
+    assert.ok(mock.updatedHash);
+    assert.equal(
+      await bcrypt.compare("12345678", mock.updatedHash),
+      true
+    );
   });
 });
 
 test("authService.changePassword reports every missing field", async () => {
   const pool = {
-    async query() {
+    async getConnection() {
       throw new Error("Database should not be queried for invalid input");
     },
   };
 
-  withMockedPool(pool);
-  const authService = require("../src/services/authService");
+  const authService = withMockedPool(pool);
 
   await assert.rejects(
     () => authService.changePassword("acc-1", undefined),
-    (err) => err.status === 422
-      && Boolean(err.fields?.currentPassword)
-      && Boolean(err.fields?.newPassword)
+    (err) =>
+      err.status === 422 &&
+      Boolean(err.fields?.currentPassword) &&
+      Boolean(err.fields?.newPassword)
   );
 
   await assert.rejects(
@@ -530,4 +560,29 @@ test("authService.changePassword reports every missing field", async () => {
     }),
     (err) => err.status === 422 && Boolean(err.fields?.currentPassword)
   );
+});
+
+// LOGOUT
+
+test("authService.logout records audit log and commits transaction", async () => {
+  const connection = createConnection(() => {
+    throw new Error("Unexpected SQL");
+  });
+
+  const pool = {
+    async getConnection() {
+      return connection;
+    },
+  };
+
+  const authService = withMockedPool(pool);
+
+  await authService.logout(ACTOR);
+
+  assert.equal(connection.committed, true);
+  assert.equal(connection.rolledBack, false);
+  assert.equal(connection.released, true);
+  assert.equal(connection.auditLogs.length, 1);
+  assert.equal(connection.auditLogs[0].action, "LOGOUT");
+  assert.equal(connection.auditLogs[0].entityId, ACTOR.id);
 });

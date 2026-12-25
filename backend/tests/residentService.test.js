@@ -1,10 +1,16 @@
-
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const path = require("node:path");
 
+const ACTOR = {
+  id: "actor-1",
+  username: "admin",
+};
+
 function withMockedPool(mockPool) {
   const dbPath = path.resolve(__dirname, "../src/config/database.js");
+  const auditPath = path.resolve(__dirname, "../src/services/auditService.js");
+  const servicePath = path.resolve(__dirname, "../src/services/residentService.js");
 
   require.cache[dbPath] = {
     id: dbPath,
@@ -13,9 +19,20 @@ function withMockedPool(mockPool) {
     exports: mockPool,
   };
 
-  delete require.cache[
-    path.resolve(__dirname, "../src/services/residentService.js")
-  ];
+  require.cache[auditPath] = {
+    id: auditPath,
+    filename: auditPath,
+    loaded: true,
+    exports: {
+      async logAction(connection, data) {
+        connection.auditLogs.push(data);
+      },
+    },
+  };
+
+  delete require.cache[servicePath];
+
+  return require("../src/services/residentService");
 }
 
 function isoDate(date) {
@@ -52,30 +69,181 @@ function validResident(overrides = {}) {
   };
 }
 
-function createPool(onInsert) {
+function residentRow(id = "r-1", overrides = {}) {
   return {
-    async query(sql, params) {
-      if (sql.includes("SELECT 1 FROM households")) {
-        return [[{ 1: 1 }]];
-      }
+    id,
+    householdId: "h-1",
+    fullName: "Nguyen Van A",
+    birthDate: dateYearsAgo(20),
+    nationalId: "012345678901",
+    relationship: "Chủ hộ",
+    isResiding: 1,
+    residencyStatus: "Thường trú",
+    ...overrides,
+  };
+}
+
+function createConnection(options = {}) {
+  const {
+    duplicateNationalId = false,
+    duplicatePrimaryKey = false,
+    duplicateOnInsert = false,
+    duplicateOnUpdate = false,
+    existingResident = residentRow(),
+    onInsert,
+    onUpdate,
+    nationalIdExists = false,
+    resultOverrides = {},
+  } = options;
+
+  const connection = {
+    queries: [],
+    auditLogs: [],
+    committed: false,
+    rolledBack: false,
+    released: false,
+
+    async beginTransaction() {},
+
+    async commit() {
+      this.committed = true;
+    },
+
+    async rollback() {
+      this.rolledBack = true;
+    },
+
+    release() {
+      this.released = true;
+    },
+
+    async query(sql, params = []) {
+      this.queries.push({ sql, params });
 
       if (sql.includes("SELECT id FROM residents WHERE national_id = ?")) {
+        if (duplicateNationalId || nationalIdExists) {
+          return [[{ id: "another-resident" }]];
+        }
         return [[]];
       }
 
       if (sql.includes("INSERT INTO residents")) {
         onInsert?.(params);
+
+        if (duplicateOnInsert) {
+          const error = new Error(
+            "Duplicate entry '012345678901' for key 'residents.national_id'"
+          );
+          error.code = "ER_DUP_ENTRY";
+          error.sqlMessage = error.message;
+          throw error;
+        }
+
+        if (duplicatePrimaryKey) {
+          const error = new Error(
+            "Duplicate entry 'some-id' for key 'residents.PRIMARY'"
+          );
+          error.code = "ER_DUP_ENTRY";
+          error.sqlMessage = error.message;
+          throw error;
+        }
+
+        return [{ affectedRows: 1 }];
+      }
+
+      if (sql.includes("WHERE r.id = ? FOR UPDATE")) {
+        return existingResident
+          ? [[{ ...existingResident, id: params[0] }]]
+          : [[]];
+      }
+
+      if (sql.includes("UPDATE residents")) {
+        onUpdate?.(params);
+
+        if (duplicateOnUpdate) {
+          const error = new Error(
+            "Duplicate entry '012345678901' for key 'residents.national_id'"
+          );
+          error.code = "ER_DUP_ENTRY";
+          error.sqlMessage = error.message;
+          throw error;
+        }
+
         return [{ affectedRows: 1 }];
       }
 
       if (sql.includes("WHERE r.id = ?")) {
-        return [[{ id: params[0] }]];
+        return [[
+          {
+            ...residentRow(params[0]),
+            ...resultOverrides,
+          },
+        ]];
       }
 
-      throw new Error(`Unexpected SQL: ${sql}`);
+      if (sql.includes("FROM residents") && sql.includes("FOR UPDATE")) {
+        return existingResident
+          ? [[{ ...existingResident, id: params[0] }]]
+          : [[]];
+      }
+
+      if (sql.includes("FROM residents")) {
+        return [[residentRow(params[0])]];
+      }
+
+      throw new Error(`Unexpected connection SQL: ${sql}`);
+    },
+  };
+
+  return connection;
+}
+
+function createPool(options = {}) {
+  const {
+    householdExists = true,
+    connectionOptions = {},
+    onPoolQuery,
+  } = options;
+
+  const connection = createConnection(connectionOptions);
+
+  return {
+    connection,
+    pool: {
+      async query(sql, params = []) {
+        onPoolQuery?.(sql, params);
+
+        if (sql.includes("SELECT 1 FROM households")) {
+          return householdExists ? [[{ 1: 1 }]] : [[]];
+        }
+
+        if (sql.includes("FROM residents")) {
+          return [[residentRow()]];
+        }
+
+        throw new Error(`Unexpected pool SQL: ${sql}`);
+      },
+
+      async getConnection() {
+        return connection;
+      },
     },
   };
 }
+
+function unusedPool() {
+  return {
+    async query() {
+      throw new Error("Database should not be queried for invalid input");
+    },
+
+    async getConnection() {
+      throw new Error("Database should not be queried for invalid input");
+    },
+  };
+}
+
+// LIST
 
 test("residentService.list returns all residents or filters by household", async (t) => {
   const expected = [
@@ -94,16 +262,13 @@ test("residentService.list returns all residents or filters by household", async
   let receivedSql = "";
   let receivedParams;
 
-  const pool = {
+  const residentService = withMockedPool({
     async query(sql, params) {
       receivedSql = sql;
       receivedParams = params;
       return [expected];
     },
-  };
-
-  withMockedPool(pool);
-  const residentService = require("../src/services/residentService");
+  });
 
   await t.test("all residents", async () => {
     const rows = await residentService.list();
@@ -119,68 +284,67 @@ test("residentService.list returns all residents or filters by household", async
     assert.match(receivedSql, /WHERE r\.household_id = \?/);
     assert.deepEqual(receivedParams, ["h-1"]);
   });
+
+  await t.test("excludes moved-out residents when requested", async () => {
+    await residentService.list("", { includeMovedOut: false });
+
+    assert.match(receivedSql, /r\.is_residing = 1/);
+  });
 });
+
+// CREATE
 
 test("residentService.create inserts valid resident data", async () => {
   let insertedParams;
 
-  const pool = {
-    async query(sql, params) {
-      if (sql.includes("SELECT 1 FROM households")) {
-        return [[{ 1: 1 }]];
-      }
-
-      if (sql.includes("SELECT id FROM residents WHERE national_id = ?")) {
-        return [[]];
-      }
-
-      if (sql.includes("INSERT INTO residents")) {
+  const mock = createPool({
+    connectionOptions: {
+      onInsert(params) {
         insertedParams = params;
-        return [{ affectedRows: 1 }];
-      }
-
-      if (sql.includes("WHERE r.id = ?")) {
-        return [[{
-          id: params[0],
-          householdId: "h-1",
-          fullName: "Nguyen Van A",
-          birthDate: dateYearsAgo(20),
-          nationalId: "012345678901",
-          relationship: "Chủ hộ",
-        }]];
-      }
-
-      throw new Error(`Unexpected SQL: ${sql}`);
+      },
     },
-  };
+  });
 
-  withMockedPool(pool);
-  const residentService = require("../src/services/residentService");
-
-  const created = await residentService.create(validResident());
+  const residentService = withMockedPool(mock.pool);
+  const created = await residentService.create(validResident(), ACTOR);
 
   assert.match(insertedParams[0], /^[0-9a-f-]{36}$/i);
   assert.equal(insertedParams[1], "h-1");
   assert.equal(insertedParams[2], "Nguyen Van A");
   assert.equal(insertedParams[4], "012345678901");
+
+  assert.equal(created.id, insertedParams[0]);
   assert.equal(created.fullName, "Nguyen Van A");
+  assert.equal(created.isResiding, true);
+
+  assert.equal(mock.connection.committed, true);
+  assert.equal(mock.connection.rolledBack, false);
+  assert.equal(mock.connection.released, true);
+
+  assert.equal(mock.connection.auditLogs.length, 1);
+  assert.equal(mock.connection.auditLogs[0].action, "CREATE_RESIDENT");
 });
 
 test("residentService.create trims names and national ID before saving", async () => {
   let insertedParams;
 
-  withMockedPool(
-    createPool((params) => {
-      insertedParams = params;
-    })
+  const mock = createPool({
+    connectionOptions: {
+      onInsert(params) {
+        insertedParams = params;
+      },
+    },
+  });
+
+  const residentService = withMockedPool(mock.pool);
+
+  await residentService.create(
+    validResident({
+      fullName: "  Nguyen Van A  ",
+      nationalId: " 012345678901 ",
+    }),
+    ACTOR
   );
-
-  const residentService = require("../src/services/residentService");
-
-  await residentService.create(validResident({
-    fullName: "  Nguyen Van A  ",
-    nationalId: " 012345678901 ",
-  }));
 
   assert.equal(insertedParams[2], "Nguyen Van A");
   assert.equal(insertedParams[4], "012345678901");
@@ -229,15 +393,20 @@ test("residentService.create applies the national ID rule by age", async (t) => 
     await t.test(`accepts ${label}`, async () => {
       let insertedParams;
 
-      withMockedPool(
-        createPool((params) => {
-          insertedParams = params;
-        })
+      const mock = createPool({
+        connectionOptions: {
+          onInsert(params) {
+            insertedParams = params;
+          },
+        },
+      });
+
+      const residentService = withMockedPool(mock.pool);
+
+      assert.ok(
+        await residentService.create(validResident(overrides), ACTOR)
       );
 
-      const residentService = require("../src/services/residentService");
-
-      assert.ok(await residentService.create(validResident(overrides)));
       assert.equal(insertedParams[4], savedId);
     });
   }
@@ -269,32 +438,33 @@ test("residentService.create applies the national ID rule by age", async (t) => 
 
   for (const [label, overrides] of rejected) {
     await t.test(`rejects ${label}`, async () => {
-      withMockedPool(createPool());
-
-      const residentService = require("../src/services/residentService");
+      const mock = createPool();
+      const residentService = withMockedPool(mock.pool);
 
       await assert.rejects(
-        () => residentService.create(validResident(overrides)),
+        () => residentService.create(validResident(overrides), ACTOR),
         (err) => err.status === 422 && Boolean(err.fields?.nationalId)
       );
+
+      assert.equal(mock.connection.released, false);
     });
   }
 });
 
 test("residentService.create accepts a full name of 150 characters", async () => {
-  withMockedPool(createPool());
-
-  const residentService = require("../src/services/residentService");
+  const mock = createPool();
+  const residentService = withMockedPool(mock.pool);
 
   assert.ok(
     await residentService.create(
-      validResident({ fullName: "A".repeat(150) })
+      validResident({ fullName: "A".repeat(150) }),
+      ACTOR
     )
   );
 });
 
 test("residentService.create rejects invalid resident fields with 422", async () => {
-  const pool = {
+  const residentService = withMockedPool({
     async query(sql) {
       if (sql.includes("SELECT 1 FROM households")) {
         return [[{ 1: 1 }]];
@@ -302,10 +472,7 @@ test("residentService.create rejects invalid resident fields with 422", async ()
 
       throw new Error(`Unexpected SQL: ${sql}`);
     },
-  };
-
-  withMockedPool(pool);
-  const residentService = require("../src/services/residentService");
+  });
 
   const cases = [
     [validResident({ householdId: "" }), "householdId"],
@@ -325,7 +492,7 @@ test("residentService.create rejects invalid resident fields with 422", async ()
 
   for (const [body, field] of cases) {
     await assert.rejects(
-      () => residentService.create(body),
+      () => residentService.create(body, ACTOR),
       (err) => err.status === 422 && Boolean(err.fields?.[field]),
       `expected 422 on ${field} for ${JSON.stringify(body).slice(0, 90)}`
     );
@@ -333,320 +500,301 @@ test("residentService.create rejects invalid resident fields with 422", async ()
 });
 
 test("residentService.create rejects a household that does not exist", async () => {
-  const pool = {
-    async query(sql) {
-      if (sql.includes("SELECT 1 FROM households")) {
-        return [[]];
-      }
-
-      throw new Error(`Unexpected SQL: ${sql}`);
-    },
-  };
-
-  withMockedPool(pool);
-  const residentService = require("../src/services/residentService");
+  const mock = createPool({ householdExists: false });
+  const residentService = withMockedPool(mock.pool);
 
   await assert.rejects(
-    () => residentService.create(validResident()),
+    () => residentService.create(validResident(), ACTOR),
     (err) => err.status === 422 && Boolean(err.fields?.householdId)
+  );
+
+  assert.equal(mock.connection.released, false);
+});
+
+test("residentService.create rejects duplicate national ID with 409", async () => {
+  const mock = createPool({
+    connectionOptions: {
+      duplicateNationalId: true,
+    },
+  });
+
+  const residentService = withMockedPool(mock.pool);
+
+  await assert.rejects(
+    () => residentService.create(validResident(), ACTOR),
+    (err) => err.status === 409 && Boolean(err.fields?.nationalId)
+  );
+
+  assert.equal(mock.connection.rolledBack, true);
+  assert.equal(mock.connection.released, true);
+  assert.equal(mock.connection.committed, false);
+});
+
+test("residentService.create converts national ID race condition to 409", async () => {
+  const mock = createPool({
+    connectionOptions: {
+      duplicateOnInsert: true,
+    },
+  });
+
+  const residentService = withMockedPool(mock.pool);
+
+  await assert.rejects(
+    () => residentService.create(validResident(), ACTOR),
+    (err) => err.status === 409 && Boolean(err.fields?.nationalId)
+  );
+
+  assert.equal(mock.connection.rolledBack, true);
+  assert.equal(mock.connection.released, true);
+});
+
+test("residentService.create does not mistake duplicate primary key for duplicate national ID", async () => {
+  const mock = createPool({
+    connectionOptions: {
+      duplicatePrimaryKey: true,
+    },
+  });
+
+  const residentService = withMockedPool(mock.pool);
+
+  await assert.rejects(
+    () => residentService.create(validResident(), ACTOR),
+    (err) => err.code === "ER_DUP_ENTRY" && err.status !== 409
   );
 });
 
+// UPDATE
+
 test("residentService.update rejects missing resident with 404", async () => {
-  const pool = {
-    async query(sql) {
-      if (sql.includes("SELECT 1 FROM residents WHERE id = ?")) {
-        return [[]];
-      }
-
-      throw new Error(`Unexpected SQL: ${sql}`);
+  const mock = createPool({
+    connectionOptions: {
+      existingResident: null,
     },
-  };
+  });
 
-  withMockedPool(pool);
-  const residentService = require("../src/services/residentService");
+  const residentService = withMockedPool(mock.pool);
 
   await assert.rejects(
-    () => residentService.update("missing-id", validResident()),
+    () => residentService.update("missing-id", validResident(), ACTOR),
     (err) => err.status === 404
   );
+
+  assert.equal(mock.connection.rolledBack, true);
+  assert.equal(mock.connection.released, true);
 });
 
 test("residentService.update updates an existing resident", async () => {
   let updateParams;
 
-  const pool = {
-    async query(sql, params) {
-      if (sql.includes("SELECT 1 FROM residents WHERE id = ?")) {
-        return [[{ 1: 1 }]];
-      }
-
-      if (sql.includes("SELECT 1 FROM households")) {
-        return [[{ 1: 1 }]];
-      }
-
-      if (sql.includes("SELECT id FROM residents WHERE national_id = ?")) {
-        return [[]];
-      }
-
-      if (sql.includes("UPDATE residents")) {
+  const mock = createPool({
+    connectionOptions: {
+      existingResident: residentRow("r-1"),
+      resultOverrides: {
+        fullName: "Tran Van B",
+      },
+      onUpdate(params) {
         updateParams = params;
-        return [{ affectedRows: 1 }];
-      }
-
-      if (sql.includes("WHERE r.id = ?")) {
-        return [[{
-          id: params[0],
-          fullName: "Tran Van B",
-        }]];
-      }
-
-      throw new Error(`Unexpected SQL: ${sql}`);
+      },
     },
-  };
+  });
 
-  withMockedPool(pool);
-  const residentService = require("../src/services/residentService");
+  const residentService = withMockedPool(mock.pool);
 
   const updated = await residentService.update(
     "r-1",
-    validResident({ fullName: "Tran Van B" })
+    validResident({ fullName: "Tran Van B" }),
+    ACTOR
   );
 
   assert.equal(updateParams[1], "Tran Van B");
   assert.equal(updateParams[5], "r-1");
   assert.equal(updated.fullName, "Tran Van B");
+
+  assert.equal(mock.connection.committed, true);
+  assert.equal(mock.connection.rolledBack, false);
+  assert.equal(mock.connection.released, true);
+  assert.equal(mock.connection.auditLogs[0].action, "UPDATE_RESIDENT");
 });
 
 test("residentService.update rejects invalid data with 422 and does not run UPDATE", async () => {
-  const pool = {
-    async query(sql) {
-      if (sql.includes("SELECT 1 FROM residents WHERE id = ?")) {
-        return [[{ 1: 1 }]];
-      }
-
-      if (sql.includes("SELECT 1 FROM households")) {
-        return [[{ 1: 1 }]];
-      }
-
-      throw new Error(`Unexpected SQL: ${sql}`);
+  const mock = createPool({
+    connectionOptions: {
+      existingResident: residentRow("r-1"),
     },
-  };
+  });
 
-  withMockedPool(pool);
-  const residentService = require("../src/services/residentService");
+  const residentService = withMockedPool(mock.pool);
 
   await assert.rejects(
     () => residentService.update(
       "r-1",
-      validResident({ nationalId: "123" })
+      validResident({ nationalId: "123" }),
+      ACTOR
     ),
     (err) => err.status === 422 && Boolean(err.fields?.nationalId)
   );
-});
 
-test("residentService.create rejects duplicate national ID with 409", async () => {
-  let inserted = false;
-
-  const pool = {
-    async query(sql) {
-      if (sql.includes("SELECT 1 FROM households")) {
-        return [[{ 1: 1 }]];
-      }
-
-      if (sql.includes("SELECT id FROM residents WHERE national_id = ?")) {
-        return [[{ id: "existing-resident" }]];
-      }
-
-      if (sql.includes("INSERT INTO residents")) {
-        inserted = true;
-        return [{ affectedRows: 1 }];
-      }
-
-      throw new Error(`Unexpected SQL: ${sql}`);
-    },
-  };
-
-  withMockedPool(pool);
-  const residentService = require("../src/services/residentService");
-
-  await assert.rejects(
-    () => residentService.create(validResident()),
-    (err) => err.status === 409 && Boolean(err.fields?.nationalId)
+  assert.equal(
+    mock.connection.queries.some((query) =>
+      query.sql.includes("UPDATE residents")
+    ),
+    false
   );
 
-  assert.equal(inserted, false);
+  assert.equal(mock.connection.rolledBack, true);
 });
 
 test("residentService.update allows keeping its own national ID", async () => {
+  let duplicateParams;
   let updateParams;
 
-  const pool = {
-    async query(sql, params) {
-      if (sql.includes("SELECT 1 FROM residents WHERE id = ?")) {
-        return [[{ 1: 1 }]];
-      }
-
-      if (sql.includes("SELECT 1 FROM households")) {
-        return [[{ 1: 1 }]];
-      }
-
-      if (sql.includes("SELECT id FROM residents WHERE national_id = ?")) {
-        assert.deepEqual(params, ["012345678901", "r-1"]);
-        return [[]];
-      }
-
-      if (sql.includes("UPDATE residents")) {
+  const mock = createPool({
+    connectionOptions: {
+      existingResident: residentRow("r-1"),
+      onUpdate(params) {
         updateParams = params;
-        return [{ affectedRows: 1 }];
-      }
-
-      if (sql.includes("WHERE r.id = ?")) {
-        return [[{ id: params[0] }]];
-      }
-
-      throw new Error(`Unexpected SQL: ${sql}`);
+      },
     },
+  });
+
+  const originalQuery = mock.connection.query.bind(mock.connection);
+
+  mock.connection.query = async (sql, params = []) => {
+    if (sql.includes("SELECT id FROM residents WHERE national_id = ?")) {
+      duplicateParams = params;
+    }
+    return originalQuery(sql, params);
   };
 
-  withMockedPool(pool);
-  const residentService = require("../src/services/residentService");
+  const residentService = withMockedPool(mock.pool);
 
-  await residentService.update("r-1", validResident());
+  await residentService.update("r-1", validResident(), ACTOR);
 
+  assert.deepEqual(duplicateParams, ["012345678901", "r-1"]);
   assert.ok(updateParams);
   assert.equal(updateParams[3], "012345678901");
 });
 
 test("residentService.update rejects another resident's national ID with 409", async () => {
-  const pool = {
-    async query(sql) {
-      if (sql.includes("SELECT 1 FROM residents WHERE id = ?")) {
-        return [[{ 1: 1 }]];
-      }
-
-      if (sql.includes("SELECT 1 FROM households")) {
-        return [[{ 1: 1 }]];
-      }
-
-      if (sql.includes("SELECT id FROM residents WHERE national_id = ?")) {
-        return [[{ id: "another-resident" }]];
-      }
-
-      throw new Error(`Unexpected SQL: ${sql}`);
+  const mock = createPool({
+    connectionOptions: {
+      existingResident: residentRow("r-1"),
+      duplicateNationalId: true,
     },
-  };
+  });
 
-  withMockedPool(pool);
-  const residentService = require("../src/services/residentService");
+  const residentService = withMockedPool(mock.pool);
 
   await assert.rejects(
-    () => residentService.update("r-1", validResident()),
+    () => residentService.update("r-1", validResident(), ACTOR),
     (err) => err.status === 409 && Boolean(err.fields?.nationalId)
   );
-});
 
-test("residentService.create converts national ID race condition to 409", async () => {
-  const pool = {
-    async query(sql) {
-      if (sql.includes("SELECT 1 FROM households")) {
-        return [[{ 1: 1 }]];
-      }
-
-      if (sql.includes("SELECT id FROM residents WHERE national_id = ?")) {
-        return [[]];
-      }
-
-      if (sql.includes("INSERT INTO residents")) {
-        const error = new Error(
-          "Duplicate entry '012345678901' for key 'residents.national_id'"
-        );
-        error.code = "ER_DUP_ENTRY";
-        error.sqlMessage = error.message;
-        throw error;
-      }
-
-      throw new Error(`Unexpected SQL: ${sql}`);
-    },
-  };
-
-  withMockedPool(pool);
-  const residentService = require("../src/services/residentService");
-
-  await assert.rejects(
-    () => residentService.create(validResident()),
-    (err) => err.status === 409 && Boolean(err.fields?.nationalId)
-  );
+  assert.equal(mock.connection.rolledBack, true);
 });
 
 test("residentService.update converts national ID race condition to 409", async () => {
-  const pool = {
-    async query(sql) {
-      if (sql.includes("SELECT 1 FROM residents WHERE id = ?")) {
-        return [[{ 1: 1 }]];
-      }
-
-      if (sql.includes("SELECT 1 FROM households")) {
-        return [[{ 1: 1 }]];
-      }
-
-      if (sql.includes("SELECT id FROM residents WHERE national_id = ?")) {
-        return [[]];
-      }
-
-      if (sql.includes("UPDATE residents")) {
-        const error = new Error(
-          "Duplicate entry '012345678901' for key 'residents.national_id'"
-        );
-        error.code = "ER_DUP_ENTRY";
-        error.sqlMessage = error.message;
-        throw error;
-      }
-
-      throw new Error(`Unexpected SQL: ${sql}`);
+  const mock = createPool({
+    connectionOptions: {
+      existingResident: residentRow("r-1"),
+      duplicateOnUpdate: true,
     },
-  };
+  });
 
-  withMockedPool(pool);
-  const residentService = require("../src/services/residentService");
+  const residentService = withMockedPool(mock.pool);
 
   await assert.rejects(
-    () => residentService.update("r-1", validResident()),
+    () => residentService.update("r-1", validResident(), ACTOR),
     (err) => err.status === 409 && Boolean(err.fields?.nationalId)
+  );
+
+  assert.equal(mock.connection.rolledBack, true);
+  assert.equal(mock.connection.released, true);
+});
+
+// RESIDENCY STATUS
+
+test("residentService.setResiding marks resident as moved out", async () => {
+  const mock = createPool({
+    connectionOptions: {
+      existingResident: residentRow("r-1"),
+      resultOverrides: {
+        isResiding: 0,
+        residencyStatus: "Đã chuyển đi",
+      },
+    },
+  });
+
+  const residentService = withMockedPool(mock.pool);
+
+  const result = await residentService.setResiding("r-1", false, ACTOR);
+
+  const updateQuery = mock.connection.queries.find((query) =>
+    query.sql.includes("UPDATE residents SET is_residing")
+  );
+
+  assert.ok(updateQuery);
+  assert.deepEqual(updateQuery.params, [0, "r-1"]);
+  assert.equal(result.isResiding, false);
+  assert.equal(result.residencyStatus, "Đã chuyển đi");
+
+  assert.equal(mock.connection.committed, true);
+  assert.equal(mock.connection.released, true);
+  assert.equal(mock.connection.auditLogs[0].action, "RESIDENT_MOVE_OUT");
+});
+
+test("residentService.setResiding restores a resident", async () => {
+  const mock = createPool({
+    connectionOptions: {
+      existingResident: residentRow("r-1", {
+        isResiding: 0,
+        residencyStatus: "Đã chuyển đi",
+      }),
+      resultOverrides: {
+        isResiding: 1,
+        residencyStatus: "Thường trú",
+      },
+    },
+  });
+
+  const residentService = withMockedPool(mock.pool);
+
+  const result = await residentService.setResiding("r-1", true, ACTOR);
+
+  const updateQuery = mock.connection.queries.find((query) =>
+    query.sql.includes("UPDATE residents SET is_residing")
+  );
+
+  assert.ok(updateQuery);
+  assert.deepEqual(updateQuery.params, [1, "r-1"]);
+  assert.equal(result.isResiding, true);
+  assert.equal(result.residencyStatus, "Thường trú");
+  assert.equal(mock.connection.auditLogs[0].action, "RESIDENT_RETURN");
+});
+
+test("residentService.setResiding rejects invalid status with 422", async () => {
+  const residentService = withMockedPool(unusedPool());
+
+  await assert.rejects(
+    () => residentService.setResiding("r-1", "false", ACTOR),
+    (err) => err.status === 422 && Boolean(err.fields?.isResiding)
   );
 });
 
-test("residentService.create does not mistake duplicate primary key for duplicate national ID", async () => {
-  const pool = {
-    async query(sql) {
-      if (sql.includes("SELECT 1 FROM households")) {
-        return [[{ 1: 1 }]];
-      }
-
-      if (sql.includes("SELECT id FROM residents WHERE national_id = ?")) {
-        return [[]];
-      }
-
-      if (sql.includes("INSERT INTO residents")) {
-        const error = new Error(
-          "Duplicate entry 'some-id' for key 'residents.PRIMARY'"
-        );
-        error.code = "ER_DUP_ENTRY";
-        error.sqlMessage = error.message;
-        throw error;
-      }
-
-      throw new Error(`Unexpected SQL: ${sql}`);
+test("residentService.setResiding rejects missing resident with 404", async () => {
+  const mock = createPool({
+    connectionOptions: {
+      existingResident: null,
     },
-  };
+  });
 
-  withMockedPool(pool);
-  const residentService = require("../src/services/residentService");
+  const residentService = withMockedPool(mock.pool);
 
   await assert.rejects(
-    () => residentService.create(validResident()),
-    (err) =>
-      err.code === "ER_DUP_ENTRY" &&
-      err.status !== 409
+    () => residentService.setResiding("missing-id", false, ACTOR),
+    (err) => err.status === 404
   );
+
+  assert.equal(mock.connection.rolledBack, true);
+  assert.equal(mock.connection.released, true);
 });

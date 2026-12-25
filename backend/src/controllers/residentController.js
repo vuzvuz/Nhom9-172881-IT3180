@@ -7,19 +7,29 @@ exports.list = asyncHandler(async (req, res) => {
 });
 
 exports.create = asyncHandler(async (req, res) => {
-  res.status(201).json(await residentService.create(req.body));
+  res.status(201).json(
+    await residentService.create(req.body, req.session.user)
+  );
 });
 
 exports.update = asyncHandler(async (req, res) => {
-  res.status(200).json(await residentService.update(req.params.id, req.body));
+  res.status(200).json(
+    await residentService.update(req.params.id, req.body, req.session.user)
+  );
 });
 
 exports.moveOut = asyncHandler(async (req, res) => {
-  res.status(200).json(await residentService.setResiding(req.params.id, false, req.session.user));
+  res.status(200).json(
+    await residentService.setResiding(req.params.id, false, req.session.user)
+  );
 });
 
 exports.updateResiding = asyncHandler(async (req, res) => {
-  res
-    .status(200)
-    .json(await residentService.setResiding(req.params.id, req.body?.isResiding, req.session.user));
+  res.status(200).json(
+    await residentService.setResiding(
+      req.params.id,
+      req.body?.isResiding,
+      req.session.user
+    )
+  );
 });
