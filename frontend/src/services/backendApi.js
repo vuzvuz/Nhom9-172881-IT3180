@@ -1,14 +1,14 @@
 // Cài đặt các service bằng API thật của backend (Express + MySQL).
 // Giữ nguyên "hình dạng" dữ liệu mà các trang đang dùng với bản mock,
 // để các trang chỉ cần đổi chỗ import, không phải viết lại giao diện.
-import { http } from './http.js';
+import { http, withQuery } from './http.js';
 import { assertPermission } from './permissions.js';
 
 let currentUser = null;
 let revision = 0;
 const listeners = new Set();
 function setUser(data) {
-  currentUser = data ? Object.freeze({ username: data.username, name: data.name, role: data.role, sessionId: crypto.randomUUID() }) : null;
+  currentUser = data ? Object.freeze({ id: data.id, username: data.username, name: data.name, role: data.role, sessionId: crypto.randomUUID() }) : null;
   revision++;
   listeners.forEach((listener) => listener());
 }
@@ -63,17 +63,23 @@ export const authApi = {
   },
 };
 
+const householdBody = (values) => ({
+  apartmentNumber: values.apartmentNumber.trim(),
+  area: Number(values.area),
+  headName: values.headName.trim(),
+});
+
 export const householdApi = {
-  list: () => http.get('/households'),
-  create: (values) => http.post('/households', {
-    apartmentNumber: values.apartmentNumber.trim(),
-    area: Number(values.area),
-    headName: values.headName.trim(),
-  }),
+  list: ({ q, includeInactive } = {}) => http.get(withQuery('/households', { q, includeInactive })),
+  create: (values) => http.post('/households', householdBody(values)),
+  update: (id, values) => http.put(`/households/${encodeURIComponent(id)}`, householdBody(values)),
+  setActive: (id, isActive) => http.patch(`/households/${encodeURIComponent(id)}/status`, { isActive }),
 };
 
 export const residentApi = {
-  list: () => http.get('/residents'),
+  list: ({ householdId, includeMovedOut } = {}) => http.get(withQuery('/residents', { householdId, includeMovedOut })),
+  moveOut: (id) => http.patch(`/residents/${encodeURIComponent(id)}/move-out`),
+  returnToResidence: (id) => http.patch(`/residents/${encodeURIComponent(id)}/residing`, { isResiding: true }),
   save(values, id) {
     const body = {
       householdId: values.householdId,
@@ -87,12 +93,9 @@ export const residentApi = {
 };
 
 export const residencyApi = {
-  // Trang cư trú cần cả hộ và nhân khẩu để hiển thị form đăng ký.
-  async list() {
-    const [households, residents, { items }] = await Promise.all([
-      householdApi.list(), residentApi.list(), http.get('/residency-records'),
-    ]);
-    return { households, residents, records: items };
+  async list({ q, type, term, from, to } = {}) {
+    const { items } = await http.get(withQuery('/residency-records', { q, type, term, from, to }));
+    return items;
   },
   get: (id) => http.get(`/residency-records/${encodeURIComponent(id)}`),
   async create(values) {

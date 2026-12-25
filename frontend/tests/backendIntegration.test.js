@@ -54,10 +54,7 @@ test('Backend cư trú: Manager đọc và đăng ký qua /residency-records, Tr
     return url === '/api/residency-records' ? { items: [{ id: 'rec' }] } : [{ id: url }];
   });
   await authApi.restore();
-  const data = await residencyApi.list();
-  assert.deepEqual(data.records, [{ id: 'rec' }]);
-  assert.equal(data.households[0].id, '/api/households');
-  assert.equal(data.residents[0].id, '/api/residents');
+  assert.deepEqual(await residencyApi.list(), [{ id: 'rec' }]);
 
   const form = { type: 'absent', householdId: 'h1', residentId: 'r1', fullName: '', birthDate: '', nationalId: '',
     relationship: '', startDate: '2026-12-01', endDate: '2026-12-20', reason: ' Công tác ', requestId: 'req' };

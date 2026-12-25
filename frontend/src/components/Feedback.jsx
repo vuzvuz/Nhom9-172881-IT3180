@@ -19,7 +19,7 @@ export function ResourceState({ loading, error, retry, children }) {
     return (
       <div className="list-state">
         <Feedback>{error}</Feedback>
-        <button className="button button--secondary" onClick={retry}>Thử lại</button>
+        <button className="button button--secondary" type="button" onClick={retry}>Thử lại</button>
       </div>
     );
   }

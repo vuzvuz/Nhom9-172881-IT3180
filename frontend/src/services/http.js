@@ -15,9 +15,22 @@ export class ApiError extends Error {
   }
 }
 
+export function withQuery(path, filters = {}) {
+  const query = new URLSearchParams();
+  for (const [key, value] of Object.entries(filters)) {
+    if (value !== '' && value != null) query.set(key, value);
+  }
+  return query.size ? `${path}?${query}` : path;
+}
+
 export async function request(method, path, body) {
-  const permission = path.startsWith('/auth/') ? null : /^\/(households|residents|residency-records)(\/|\?|$)/.test(path) ? 'population' : 'finance';
-  const ensure = permission ? authApi.capture(permission) : null;
+  const resource = path.split(/[/?]/)[1];
+  const permission = {
+    auth: null, accounts: 'manageAccounts', households: 'population',
+    residents: 'population', 'residency-records': 'population',
+  }[resource];
+  const session = authApi.session();
+  const ensure = permission === null ? null : authApi.capture(permission ?? 'finance');
   let response;
   try {
     response = await fetch(baseUrl + path, {
@@ -35,7 +48,7 @@ export async function request(method, path, body) {
 
   if (!response.ok) {
     // Phiên hết hạn khi đang thao tác: báo cho App để quay về màn hình đăng nhập.
-    if (response.status === 401 && path !== '/auth/login' && path !== '/auth/session') {
+    if (response.status === 401 && authApi.session() === session && path !== '/auth/login' && path !== '/auth/session') {
       authApi.invalidate();
       globalThis.dispatchEvent?.(new Event(UNAUTHORIZED_EVENT));
     }

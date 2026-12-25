@@ -168,7 +168,7 @@ test('API cư trú lưu bền, nguyên tử khi lỗi ghi; sửa hồ sơ Sprint
   const resident = readDatabase().residents.find((item) => item.id === first.residentId);
   await residentApi.save({ ...resident, relationship: 'Khác' }, resident.id);
   await householdApi.create({ apartmentNumber: 'DEMO-NEW', headName: 'Hộ Demo', area: 50 });
-  assert.equal((await residencyApi.list()).records.length, 1);
+  assert.equal((await residencyApi.list()).length, 1);
   assert.equal((await residentApi.list()).find((item) => item.id === first.residentId).residencyStatus, 'Tạm trú');
   globalThis.sessionStorage = { getItem: () => null };
   await assert.rejects(() => residencyApi.create(values()), /đăng nhập/);
