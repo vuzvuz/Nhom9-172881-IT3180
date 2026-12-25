@@ -1,0 +1,31 @@
+# Dependencies
+node_modules/
+
+# Environment & Secrets (KHÔNG BAO GIỜ commit)
+.env
+.env.*
+!.env.example
+cookies.txt
+
+# Build & Dist outputs
+dist/
+build/
+*.tsbuildinfo
+
+# Test & Coverage outputs
+coverage/
+playwright-report/
+test-results/
+
+# Logs
+*.log
+npm-debug.log*
+
+# OS & Editor artifacts
+.DS_Store
+Thumbs.db
+.vscode/*
+!.vscode/extensions.json
+.idea/
+*.swp
+*.swo
