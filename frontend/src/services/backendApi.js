@@ -129,20 +129,47 @@ const toFee = (fee) => ({
   note: fee.note ?? '',
 });
 
+async function listCatalog({ q, type } = {}) {
+  const fees = await http.get(withQuery('/fees', { q, type }));
+  return fees.map(toFee);
+}
+
+export const chargeApi = {
+  list: ({ period, q, status } = {}) => http.get(withQuery('/charges', { period, q, status })),
+  collect: ({ id }) => http.post(`/charges/${encodeURIComponent(id)}/receipt`, { method: 'Tiền mặt' }),
+};
+
+export const reportApi = {
+  load({ mode, period, from, to, feeId, q, status }) {
+    const scope = mode === 'range' ? { mode, from, to } : { mode, period };
+    const path = status === 'debt' ? '/reports/debts' : '/reports/fees';
+    return http.get(withQuery(path, { ...scope, feeId, q, status: status === 'debt' ? undefined : status }));
+  },
+};
+
 // Gom dữ liệu khoản thu về dạng { catalog, sheets } mà các trang đang dùng.
 async function loadFeeData() {
-  const [fees, charges] = await Promise.all([http.get('/fees'), http.get('/charges')]);
+  const [catalog, charges] = await Promise.all([listCatalog(), chargeApi.list()]);
   const periods = [...new Set(charges.map((charge) => charge.period))];
   const sheets = await Promise.all(periods.map((period) => http.get(`/fee-sheets/${period}`)));
   return {
-    catalog: fees.map(toFee),
+    catalog,
     sheets: Object.fromEntries(sheets.map((sheet) => [sheet.period, sheet])),
   };
 }
 
 export const feeApi = {
   list: loadFeeData,
-  async saveFee(values) {
+  listCatalog,
+  async getSheet(period) {
+    try {
+      return await http.get(`/fee-sheets/${encodeURIComponent(period)}`);
+    } catch (error) {
+      if (error.status === 404) return null;
+      throw error;
+    }
+  },
+  saveFee(values) {
     const body = {
       name: values.name.trim(),
       type: values.type,
@@ -151,20 +178,8 @@ export const feeApi = {
       end: values.end || null,
       note: values.note?.trim() || null,
     };
-    if (values.id) await http.patch(`/fees/${encodeURIComponent(values.id)}`, body);
-    else await http.post('/fees', body);
-    return loadFeeData();
+    return values.id ? http.patch(`/fees/${encodeURIComponent(values.id)}`, body) : http.post('/fees', body);
   },
   preview: (period) => http.post('/fee-sheets/preview', { period }),
-  async generate(period) {
-    await http.post('/fee-sheets', { period });
-    return loadFeeData();
-  },
-  async collect(period, householdId, feeId) {
-    const sheet = await http.get(`/fee-sheets/${period}`);
-    const line = sheet.rows.find((row) => row.householdId === householdId)?.lines.find((item) => item.feeId === feeId);
-    if (!line) throw new Error('Không tìm thấy khoản phí.');
-    await http.post(`/charges/${encodeURIComponent(line.id)}/receipt`, { method: 'Tiền mặt' });
-    return loadFeeData();
-  },
+  generate: (period) => http.post('/fee-sheets', { period }),
 };

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useCallback, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { EmptyState, Feedback, ResourceState } from '../components/Feedback.jsx';
 import { money, PeriodField, periodLabel, Status } from '../components/FeeControls.jsx';
@@ -11,6 +11,7 @@ import { useAuth } from '../hooks/useAuth.js';
 import { can } from '../services/permissions.js';
 
 const total = (row) => row.lines.reduce((sum, line) => sum + line.amount, 0);
+const loadCatalog = () => feeApi.listCatalog({ type: 'required' });
 
 function SheetTable({ sheet, saved }) {
   const showHead = can(useAuth(), 'population');
@@ -31,15 +32,17 @@ function SheetTable({ sheet, saved }) {
 }
 
 export default function MonthlyFees() {
-  const resource = useResources(feeApi.list);
   const [period, setPeriod] = useState(defaultPeriod);
+  const loadSheet = useCallback(() => period ? feeApi.getSheet(period) : null, [period]);
+  const resource = useResources(loadSheet);
+  const catalog = useResources(loadCatalog);
   const [preview, setPreview] = useState(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
-  const saved = resource.data?.sheets[period];
+  const saved = resource.data;
   const sheet = saved ?? preview;
-  const fees = sheet?.fees ?? applicableFees(resource.data?.catalog ?? [], period);
+  const fees = sheet?.fees ?? applicableFees(catalog.data ?? [], period);
   function select(value) {
     setPeriod(value); setPreview(null); setNotice(''); setError('');
   }
@@ -47,8 +50,8 @@ export default function MonthlyFees() {
     setBusy(true); setError(''); setNotice('');
     try {
       if (save) {
-        const db = await feeApi.generate(period);
-        resource.update(() => db);
+        const sheet = await feeApi.generate(period);
+        resource.update(() => sheet);
         setNotice('Đã lập bảng phí tháng ' + periodLabel(period) + '.');
       } else setPreview(await feeApi.preview(period));
     } catch (failure) { setError(failure.message); }
@@ -57,19 +60,21 @@ export default function MonthlyFees() {
 
   return <div className="page fee-page">
     <PageHeading title="Bảng phí tháng" description="Tính các khoản phí bắt buộc theo diện tích của từng căn hộ." />
-    <ResourceState {...resource}>
-      <section className="panel fee-settings">
-        <PeriodField value={period} disabled={busy} onChange={select} />
+    <section className="panel fee-settings">
+      <PeriodField value={period} disabled={busy} onChange={select} />
+      <ResourceState {...(sheet ? resource : catalog)}>
         <div><h2>Khoản phí áp dụng</h2>
           {fees.length ? <ul className="fee-rates">{fees.map((fee) => <li key={fee.id}>{fee.name} <strong>{money(fee.rate)}/m²/tháng</strong></li>)}</ul>
             : <p className="field-hint">Chưa có khoản phí bắt buộc cho kỳ này. <Link to="/khoan-thu">Mở danh mục khoản thu</Link></p>}
         </div>
         <div className="fee-buttons">
-          <button className="button button--secondary" disabled={busy || !!saved || !period || !fees.length} onClick={() => calculate(false)}>Xem trước bảng phí</button>
-          <button className="button button--primary" disabled={busy || !!saved || !period || !fees.length} onClick={() => calculate(true)}>{busy ? 'Đang tính phí…' : saved ? 'Đã lập bảng phí' : 'Lập bảng phí tháng'}</button>
+          <button className="button button--secondary" disabled={busy || resource.loading || !!resource.error || !!saved || !period || !fees.length} onClick={() => calculate(false)}>Xem trước bảng phí</button>
+          <button className="button button--primary" disabled={busy || resource.loading || !!resource.error || !!saved || !period || !fees.length} onClick={() => calculate(true)}>{busy ? 'Đang tính phí…' : saved ? 'Đã lập bảng phí' : 'Lập bảng phí tháng'}</button>
         </div>
-      </section>
-      <Feedback>{error}</Feedback><Feedback type="success">{notice}</Feedback>
+      </ResourceState>
+    </section>
+    <Feedback>{error}</Feedback><Feedback type="success">{notice}</Feedback>
+    <ResourceState {...resource}>
       {sheet ? <SheetTable sheet={sheet} saved={!!saved} /> : <section className="panel"><EmptyState title="Chưa lập bảng phí" description="Chọn kỳ thu có đơn giá áp dụng để xem trước số tiền từng căn hộ." /></section>}
     </ResourceState>
   </div>;

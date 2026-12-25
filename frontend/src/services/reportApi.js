@@ -1,6 +1,5 @@
-import { feeApi } from './index.js';
+import { authApi, backendReportApi, feeApi, useMock } from './index.js';
 import { searchText } from '../utils/format.js';
-import { authApi } from './index.js';
 
 export const paymentLabels = { paid: 'Đã nộp đủ', partial: 'Đã nộp một phần', unpaid: 'Chưa nộp' };
 const validPeriod = (value) => /^[1-9]\d{3}-(0[1-9]|1[0-2])$/.test(value ?? '');
@@ -84,10 +83,12 @@ export const reportApi = {
   async load(filters) {
     const ensure = authApi.capture('finance');
     validateReportFilters(filters);
+    if (!useMock) return backendReportApi.load(filters);
     const db = await feeApi.list();
     ensure();
     const fees = new Map();
     for (const sheet of Object.values(db.sheets)) for (const fee of sheet.fees) fees.set(fee.id, fee);
-    return { ...aggregateReport(db, filters), fees: [...fees.values()] };
+    const report = aggregateReport(db, filters);
+    return { ...report, fees: [...fees.values()], rows: filterReportRows(report.rows, filters) };
   },
 };
