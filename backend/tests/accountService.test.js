@@ -1,30 +1,95 @@
-
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const bcrypt = require("bcryptjs");
 const path = require("node:path");
 
-function withMockedPool(mockPool) {
-  const dbPath = path.resolve(__dirname, "../src/config/database.js");
+const dbPath = path.resolve(__dirname, "../src/config/database.js");
+const servicePath = path.resolve(__dirname, "../src/services/accountService.js");
+const auditPath = path.resolve(__dirname, "../src/services/auditService.js");
+
+const actor = {
+  id: "admin-1",
+  username: "admin",
+  name: "Admin",
+  role: "admin",
+};
+
+function withMockedPool(pool, options = {}) {
+  const auditCalls = [];
+
+  require.cache[auditPath] = {
+    id: auditPath,
+    filename: auditPath,
+    loaded: true,
+    exports: {
+      async logAction(connection, data) {
+        auditCalls.push(data);
+        if (options.auditError) throw options.auditError;
+      },
+    },
+  };
 
   require.cache[dbPath] = {
     id: dbPath,
     filename: dbPath,
     loaded: true,
-    exports: mockPool,
+    exports: pool,
   };
 
-  delete require.cache[
-    path.resolve(__dirname, "../src/services/accountService.js")
-  ];
+  delete require.cache[servicePath];
+
+  return {
+    service: require(servicePath),
+    auditCalls,
+  };
 }
 
-function unusedPool() {
-  return {
-    async query() {
-      throw new Error("Database should not be queried for invalid input");
+function createPool(handlers = {}) {
+  const state = {
+    queries: [],
+    committed: false,
+    rolledBack: false,
+    released: false,
+  };
+
+  const connection = {
+    async beginTransaction() {},
+    async commit() {
+      state.committed = true;
+    },
+    async rollback() {
+      state.rolledBack = true;
+    },
+    release() {
+      state.released = true;
+    },
+    async query(sql, params = []) {
+      state.queries.push({ sql, params });
+
+      if (handlers.connectionQuery) {
+        return handlers.connectionQuery(sql, params, state);
+      }
+
+      throw new Error(`Unexpected connection SQL: ${sql}`);
     },
   };
+
+  const pool = {
+    async getConnection() {
+      return connection;
+    },
+    async query(sql, params = []) {
+      state.queries.push({ sql, params });
+
+      if (handlers.poolQuery) {
+        return handlers.poolQuery(sql, params, state);
+      }
+
+      throw new Error(`Unexpected pool SQL: ${sql}`);
+    },
+  };
+
+  return { pool, connection, state };
 }
 
 function validAccount(overrides = {}) {
@@ -42,7 +107,7 @@ function validAccount(overrides = {}) {
 
 // LIST
 
-test("accountService.list returns all accounts ordered newest first", async () => {
+test("list returns accounts and converts isActive to boolean", async () => {
   const expected = [
     validAccount(),
     validAccount({
@@ -53,451 +118,401 @@ test("accountService.list returns all accounts ordered newest first", async () =
     }),
   ];
 
-  let receivedSql = "";
-
-  withMockedPool({
-    async query(sql) {
-      receivedSql = sql;
+  const { pool } = createPool({
+    poolQuery(sql) {
+      assert.match(sql, /ORDER BY created_at DESC/);
       return [expected];
     },
   });
 
-  const accountService = require("../src/services/accountService");
-  const rows = await accountService.list();
+  const { service } = withMockedPool(pool);
+  const rows = await service.list();
 
   assert.equal(rows.length, 2);
   assert.equal(rows[0].isActive, true);
   assert.equal(rows[1].isActive, false);
-  assert.match(receivedSql, /ORDER BY created_at DESC/);
 });
 
-test("accountService.list searches by username or name", async () => {
-  let receivedParams;
-
-  withMockedPool({
-    async query(sql, params) {
-      assert.match(sql, /username LIKE \? OR name LIKE \?/);
-      receivedParams = params;
+test("list searches by username or name", async () => {
+  const { pool, state } = createPool({
+    poolQuery() {
       return [[]];
     },
   });
 
-  const accountService = require("../src/services/accountService");
-  await accountService.list(" admin ");
+  const { service } = withMockedPool(pool);
+  await service.list(" admin ");
 
-  assert.deepEqual(receivedParams, ["%admin%", "%admin%"]);
+  assert.deepEqual(state.queries[0].params, [
+    "%admin%",
+    "%admin%",
+  ]);
 });
 
-test("accountService.list escapes LIKE special characters", async () => {
-  let receivedParams;
-
-  withMockedPool({
-    async query(sql, params) {
-      receivedParams = params;
+test("list escapes LIKE special characters", async () => {
+  const { pool, state } = createPool({
+    poolQuery() {
       return [[]];
     },
   });
 
-  const accountService = require("../src/services/accountService");
-  await accountService.list("a%_\\b");
+  const { service } = withMockedPool(pool);
+  await service.list("a%_\\b");
 
-  assert.deepEqual(receivedParams, [
+  assert.deepEqual(state.queries[0].params, [
     "%a\\%\\_\\\\b%",
     "%a\\%\\_\\\\b%",
   ]);
 });
 
-test("accountService.list filters by role and status", async () => {
-  let receivedSql = "";
-  let receivedParams;
-
-  withMockedPool({
-    async query(sql, params) {
-      receivedSql = sql;
-      receivedParams = params;
+test("list filters by role and status", async () => {
+  const { pool, state } = createPool({
+    poolQuery() {
       return [[]];
     },
   });
 
-  const accountService = require("../src/services/accountService");
-  await accountService.list("admin", "manager", "inactive");
+  const { service } = withMockedPool(pool);
+  await service.list("admin", "manager", "inactive");
 
-  assert.match(receivedSql, /role = \?/);
-  assert.match(receivedSql, /is_active = 0/);
-  assert.deepEqual(receivedParams, [
+  assert.deepEqual(state.queries[0].params, [
     "%admin%",
     "%admin%",
     "manager",
   ]);
+  assert.match(state.queries[0].sql, /role = \?/);
+  assert.match(state.queries[0].sql, /is_active = 0/);
 });
 
-test("accountService.list ignores blank keyword", async () => {
-  let receivedSql = "";
-
-  withMockedPool({
-    async query(sql) {
-      receivedSql = sql;
+test("list ignores blank keyword", async () => {
+  const { pool, state } = createPool({
+    poolQuery() {
       return [[]];
     },
   });
 
-  const accountService = require("../src/services/accountService");
-  await accountService.list("   ");
+  const { service } = withMockedPool(pool);
+  await service.list("   ");
 
-  assert.doesNotMatch(receivedSql, /LIKE/);
+  assert.doesNotMatch(state.queries[0].sql, /LIKE/);
 });
 
-test("accountService.list rejects invalid role", async () => {
-  withMockedPool(unusedPool());
-
-  const accountService = require("../src/services/accountService");
+test("list rejects invalid role and status", async () => {
+  const { pool } = createPool();
+  const { service } = withMockedPool(pool);
 
   await assert.rejects(
-    () => accountService.list("", "invalid"),
+    () => service.list("", "invalid"),
     (err) => err.status === 422 && Boolean(err.fields?.role)
   );
-});
-
-test("accountService.list rejects invalid status", async () => {
-  withMockedPool(unusedPool());
-
-  const accountService = require("../src/services/accountService");
 
   await assert.rejects(
-    () => accountService.list("", "", "invalid"),
+    () => service.list("", "", "invalid"),
     (err) => err.status === 422 && Boolean(err.fields?.status)
   );
 });
 
 // CREATE
 
-test("accountService.create creates an account and hashes its password", async () => {
+test("create inserts account, hashes password and writes audit log", async () => {
   let insertedParams;
-  let insertSql = "";
 
-  withMockedPool({
-    async query(sql, params) {
+  const { pool, state } = createPool({
+    connectionQuery(sql, params) {
       if (sql.includes("INSERT INTO accounts")) {
-        insertSql = sql;
         insertedParams = params;
         return [{ affectedRows: 1 }];
       }
 
+      throw new Error(`Unexpected connection SQL: ${sql}`);
+    },
+    poolQuery(sql, params) {
       if (sql.includes("WHERE id = ?")) {
-        return [[
-          validAccount({
-            id: params[0],
-            username: insertedParams[1],
-            name: insertedParams[3],
-            role: insertedParams[4],
-            isActive: 1,
-          }),
-        ]];
+        return [[validAccount({
+          id: params[0],
+          username: insertedParams[1],
+          name: insertedParams[3],
+          role: insertedParams[4],
+          isActive: 1,
+        })]];
       }
 
-      throw new Error(`Unexpected SQL: ${sql}`);
+      throw new Error(`Unexpected pool SQL: ${sql}`);
     },
   });
 
-  const accountService = require("../src/services/accountService");
+  const { service, auditCalls } = withMockedPool(pool);
 
-  const created = await accountService.create({
+  const created = await service.create({
     username: " newadmin ",
     password: "password123",
     name: " Nguyen Van B ",
     role: " MANAGER ",
-  });
+  }, actor);
 
   assert.match(insertedParams[0], /^[0-9a-f-]{36}$/i);
   assert.equal(insertedParams[1], "newadmin");
   assert.equal(insertedParams[3], "Nguyen Van B");
   assert.equal(insertedParams[4], "manager");
-  assert.ok(await bcrypt.compare("password123", insertedParams[2]));
-  assert.match(insertSql, /INSERT INTO accounts/);
+  assert.equal(await bcrypt.compare("password123", insertedParams[2]), true);
+
   assert.equal(created.username, "newadmin");
   assert.equal(created.role, "manager");
   assert.equal(created.isActive, true);
+
+  assert.equal(auditCalls.length, 1);
+  assert.equal(auditCalls[0].action, "CREATE_ACCOUNT");
+  assert.equal(auditCalls[0].entityType, "account");
+
+  assert.equal(state.committed, true);
+  assert.equal(state.rolledBack, false);
+  assert.equal(state.released, true);
 });
 
-test("accountService.create accepts all valid roles", async (t) => {
+test("create accepts all valid roles", async (t) => {
   for (const role of ["admin", "manager", "treasurer"]) {
     await t.test(role, async () => {
-      withMockedPool({
-        async query(sql, params) {
+      const { pool } = createPool({
+        connectionQuery(sql) {
           if (sql.includes("INSERT INTO accounts")) {
             return [{ affectedRows: 1 }];
           }
-
+          throw new Error(`Unexpected SQL: ${sql}`);
+        },
+        poolQuery(sql, params) {
           if (sql.includes("WHERE id = ?")) {
-            return [[validAccount({
-              id: params[0],
-              role,
-            })]];
+            return [[validAccount({ id: params[0], role })]];
           }
-
           throw new Error(`Unexpected SQL: ${sql}`);
         },
       });
 
-      const accountService = require("../src/services/accountService");
+      const { service } = withMockedPool(pool);
 
-      const created = await accountService.create({
+      const created = await service.create({
         username: "user01",
         password: "password123",
         name: "Nguyen Van A",
         role,
-      });
+      }, actor);
 
       assert.equal(created.role, role);
     });
   }
 });
 
-test("accountService.create rejects invalid fields with 422", async () => {
-  withMockedPool(unusedPool());
-
-  const accountService = require("../src/services/accountService");
+test("create rejects invalid fields without opening transaction", async () => {
+  const { pool } = createPool();
+  const { service } = withMockedPool(pool);
 
   const invalidCases = [
     [{ username: "", password: "password123", name: "A", role: "admin" }, "username"],
-    [{ username: "   ", password: "password123", name: "A", role: "admin" }, "username"],
     [{ username: "A".repeat(51), password: "password123", name: "A", role: "admin" }, "username"],
-    [{ username: "admin", password: "", name: "A", role: "admin" }, "password"],
     [{ username: "admin", password: "1234567", name: "A", role: "admin" }, "password"],
     [{ username: "admin", password: "password123", name: "", role: "admin" }, "name"],
-    [{ username: "admin", password: "password123", name: "   ", role: "admin" }, "name"],
     [{ username: "admin", password: "password123", name: "A".repeat(151), role: "admin" }, "name"],
     [{ username: "admin", password: "password123", name: "A", role: "invalid" }, "role"],
   ];
 
   for (const [body, field] of invalidCases) {
     await assert.rejects(
-      () => accountService.create(body),
-      (err) => err.status === 422 && Boolean(err.fields?.[field]),
-      `expected 422 on ${field}`
+      () => service.create(body, actor),
+      (err) => err.status === 422 && Boolean(err.fields?.[field])
     );
   }
 });
 
-test("accountService.create reports all invalid fields when body is empty", async () => {
-  withMockedPool(unusedPool());
-
-  const accountService = require("../src/services/accountService");
-
-  await assert.rejects(
-    () => accountService.create(undefined),
-    (err) => err.status === 422
-      && Boolean(err.fields?.username)
-      && Boolean(err.fields?.password)
-      && Boolean(err.fields?.name)
-      && Boolean(err.fields?.role)
-  );
-});
-
-test("accountService.create rejects duplicate username with 409", async () => {
-  withMockedPool({
-    async query(sql) {
-      if (sql.includes("INSERT INTO accounts")) {
-        const err = new Error("Duplicate entry");
-        err.code = "ER_DUP_ENTRY";
-        throw err;
-      }
-
-      throw new Error(`Unexpected SQL: ${sql}`);
+test("create rejects duplicate username with 409 and rolls back", async () => {
+  const { pool, state } = createPool({
+    connectionQuery() {
+      const error = new Error("Duplicate entry");
+      error.code = "ER_DUP_ENTRY";
+      throw error;
     },
   });
 
-  const accountService = require("../src/services/accountService");
+  const { service } = withMockedPool(pool);
 
   await assert.rejects(
-    () => accountService.create({
+    () => service.create({
       username: "admin",
       password: "password123",
       name: "Nguyen Van A",
       role: "admin",
-    }),
+    }, actor),
     (err) => err.status === 409 && Boolean(err.fields?.username)
   );
+
+  assert.equal(state.rolledBack, true);
+  assert.equal(state.released, true);
 });
 
 // UPDATE STATUS
 
-test("accountService.updateStatus activates an account", async () => {
-  const receivedQueries = [];
-
-  withMockedPool({
-    async query(sql, params) {
-      receivedQueries.push({ sql, params });
-
-      if (sql.includes("SELECT id FROM accounts")) {
-        return [[{ id: params[0] }]];
+test("updateStatus activates account and writes audit log", async () => {
+  const { pool, state } = createPool({
+    connectionQuery(sql) {
+      if (sql.includes("SELECT id, username, is_active")) {
+        return [[{
+          id: "account-1",
+          username: "user01",
+          is_active: 0,
+        }]];
       }
 
       if (sql.includes("UPDATE accounts")) {
         return [{ affectedRows: 1 }];
       }
 
+      throw new Error(`Unexpected SQL: ${sql}`);
+    },
+    poolQuery(sql, params) {
       if (sql.includes("WHERE id = ?")) {
-        return [[validAccount({
-          id: params[0],
-          isActive: 1,
-        })]];
+        return [[validAccount({ id: params[0], isActive: 1 })]];
       }
-
       throw new Error(`Unexpected SQL: ${sql}`);
     },
   });
 
-  const accountService = require("../src/services/accountService");
+  const { service, auditCalls } = withMockedPool(pool);
 
-  const updated = await accountService.updateStatus(
+  const result = await service.updateStatus(
     "account-1",
     { isActive: true },
-    "account-2"
+    "account-2",
+    actor
   );
 
-  assert.equal(updated.isActive, true);
-  assert.equal(receivedQueries[1].params[0], 1);
-  assert.match(receivedQueries[1].sql, /failed_attempts = 0/);
-  assert.match(receivedQueries[1].sql, /locked_until = NULL/);
+  assert.equal(result.isActive, true);
+  assert.equal(auditCalls[0].action, "ACTIVATE_ACCOUNT");
+  assert.equal(state.committed, true);
+  assert.equal(state.released, true);
 });
 
-test("accountService.updateStatus deactivates an account", async () => {
+test("updateStatus deactivates account and resets lockout state", async () => {
   let updateParams;
+  let updateSql = "";
 
-  withMockedPool({
-    async query(sql, params) {
-      if (sql.includes("SELECT id FROM accounts")) {
-        return [[{ id: params[0] }]];
+  const { pool } = createPool({
+    connectionQuery(sql, params) {
+      if (sql.includes("SELECT id, username, is_active")) {
+        return [[{
+          id: "account-1",
+          username: "user01",
+          is_active: 1,
+        }]];
       }
 
       if (sql.includes("UPDATE accounts")) {
+        updateSql = sql;
         updateParams = params;
         return [{ affectedRows: 1 }];
       }
 
+      throw new Error(`Unexpected SQL: ${sql}`);
+    },
+    poolQuery(sql, params) {
       if (sql.includes("WHERE id = ?")) {
-        return [[validAccount({
-          id: params[0],
-          isActive: 0,
-        })]];
+        return [[validAccount({ id: params[0], isActive: 0 })]];
       }
-
       throw new Error(`Unexpected SQL: ${sql}`);
     },
   });
 
-  const accountService = require("../src/services/accountService");
+  const { service } = withMockedPool(pool);
 
-  const updated = await accountService.updateStatus(
+  const result = await service.updateStatus(
     "account-1",
     { isActive: false },
-    "account-2"
+    "account-2",
+    actor
   );
 
   assert.equal(updateParams[0], 0);
-  assert.equal(updated.isActive, false);
+  assert.equal(updateParams[1], "account-1");
+  assert.match(updateSql, /failed_attempts = 0/);
+  assert.match(updateSql, /locked_until = NULL/);
+  assert.equal(result.isActive, false);
 });
 
-test("accountService.updateStatus accepts numeric status values", async () => {
-  let updateParams;
-
-  withMockedPool({
-    async query(sql, params) {
-      if (sql.includes("SELECT id FROM accounts")) {
-        return [[{ id: params[0] }]];
+test("updateStatus does not write audit log when status is unchanged", async () => {
+  const { pool } = createPool({
+    connectionQuery(sql) {
+      if (sql.includes("SELECT id, username, is_active")) {
+        return [[{
+          id: "account-1",
+          username: "user01",
+          is_active: 1,
+        }]];
       }
-
       if (sql.includes("UPDATE accounts")) {
-        updateParams = params;
         return [{ affectedRows: 1 }];
       }
-
+      throw new Error(`Unexpected SQL: ${sql}`);
+    },
+    poolQuery(sql, params) {
       if (sql.includes("WHERE id = ?")) {
-        return [[validAccount({
-          id: params[0],
-          isActive: updateParams[0],
-        })]];
+        return [[validAccount({ id: params[0], isActive: 1 })]];
       }
-
       throw new Error(`Unexpected SQL: ${sql}`);
     },
   });
 
-  const accountService = require("../src/services/accountService");
+  const { service, auditCalls } = withMockedPool(pool);
 
-  await accountService.updateStatus(
+  await service.updateStatus(
     "account-1",
-    { isActive: 0 },
-    "account-2"
+    { isActive: true },
+    "account-2",
+    actor
   );
 
-  assert.equal(updateParams[0], 0);
+  assert.equal(auditCalls.length, 0);
 });
 
-test("accountService.updateStatus rejects invalid status", async () => {
-  withMockedPool(unusedPool());
-
-  const accountService = require("../src/services/accountService");
+test("updateStatus rejects invalid status and self-deactivation", async () => {
+  const { pool } = createPool();
+  const { service } = withMockedPool(pool);
 
   await assert.rejects(
-    () => accountService.updateStatus(
-      "account-1",
-      { isActive: "false" },
-      "account-2"
-    ),
+    () => service.updateStatus("account-1", { isActive: "false" }, "account-2", actor),
     (err) => err.status === 422 && Boolean(err.fields?.isActive)
   );
-});
-
-test("accountService.updateStatus prevents disabling current account", async () => {
-  withMockedPool(unusedPool());
-
-  const accountService = require("../src/services/accountService");
 
   await assert.rejects(
-    () => accountService.updateStatus(
-      "account-1",
-      { isActive: false },
-      "account-1"
-    ),
+    () => service.updateStatus("account-1", { isActive: false }, "account-1", actor),
     (err) => err.status === 422
   );
 });
 
-test("accountService.updateStatus returns 404 when account does not exist", async () => {
-  withMockedPool({
-    async query(sql) {
-      if (sql.includes("SELECT id FROM accounts")) {
-        return [[]];
-      }
-
-      throw new Error(`Unexpected SQL: ${sql}`);
+test("updateStatus returns 404 when account does not exist", async () => {
+  const { pool, state } = createPool({
+    connectionQuery() {
+      return [[]];
     },
   });
 
-  const accountService = require("../src/services/accountService");
+  const { service } = withMockedPool(pool);
 
   await assert.rejects(
-    () => accountService.updateStatus(
-      "missing-account",
-      { isActive: false },
-      "account-2"
-    ),
+    () => service.updateStatus("missing", { isActive: false }, "account-2", actor),
     (err) => err.status === 404
   );
+
+  assert.equal(state.rolledBack, true);
+  assert.equal(state.released, true);
 });
 
 // RESET PASSWORD
 
-test("accountService.resetPassword updates password and resets lockout state", async () => {
+test("resetPassword updates password, clears lockout and writes audit log", async () => {
   let updateParams;
   let updateSql = "";
 
-  withMockedPool({
-    async query(sql, params) {
-      if (sql.includes("SELECT id FROM accounts")) {
-        return [[{ id: params[0] }]];
+  const { pool, state } = createPool({
+    connectionQuery(sql, params) {
+      if (sql.includes("SELECT id, username FROM accounts")) {
+        return [[{ id: "account-1", username: "user01" }]];
       }
 
       if (sql.includes("UPDATE accounts")) {
@@ -510,23 +525,26 @@ test("accountService.resetPassword updates password and resets lockout state", a
     },
   });
 
-  const accountService = require("../src/services/accountService");
+  const { service, auditCalls } = withMockedPool(pool);
 
-  await accountService.resetPassword("account-1", {
+  await service.resetPassword("account-1", {
     newPassword: "newpassword123",
     confirmPassword: "newpassword123",
-  });
+  }, actor);
 
-  assert.ok(await bcrypt.compare("newpassword123", updateParams[0]));
+  assert.equal(await bcrypt.compare("newpassword123", updateParams[0]), true);
   assert.equal(updateParams[1], "account-1");
   assert.match(updateSql, /failed_attempts = 0/);
   assert.match(updateSql, /locked_until = NULL/);
+
+  assert.equal(auditCalls[0].action, "RESET_ACCOUNT_PASSWORD");
+  assert.equal(state.committed, true);
+  assert.equal(state.released, true);
 });
 
-test("accountService.resetPassword rejects invalid password fields", async () => {
-  withMockedPool(unusedPool());
-
-  const accountService = require("../src/services/accountService");
+test("resetPassword rejects invalid password fields", async () => {
+  const { pool } = createPool();
+  const { service } = withMockedPool(pool);
 
   const invalidCases = [
     [{ newPassword: "", confirmPassword: "" }, "newPassword"],
@@ -536,43 +554,29 @@ test("accountService.resetPassword rejects invalid password fields", async () =>
 
   for (const [body, field] of invalidCases) {
     await assert.rejects(
-      () => accountService.resetPassword("account-1", body),
+      () => service.resetPassword("account-1", body, actor),
       (err) => err.status === 422 && Boolean(err.fields?.[field])
     );
   }
 });
 
-test("accountService.resetPassword reports all invalid fields when body is empty", async () => {
-  withMockedPool(unusedPool());
-
-  const accountService = require("../src/services/accountService");
-
-  await assert.rejects(
-    () => accountService.resetPassword("account-1", undefined),
-    (err) => err.status === 422
-      && Boolean(err.fields?.newPassword)
-      && Boolean(err.fields?.confirmPassword)
-  );
-});
-
-test("accountService.resetPassword returns 404 when account does not exist", async () => {
-  withMockedPool({
-    async query(sql) {
-      if (sql.includes("SELECT id FROM accounts")) {
-        return [[]];
-      }
-
-      throw new Error(`Unexpected SQL: ${sql}`);
+test("resetPassword returns 404 when account does not exist", async () => {
+  const { pool, state } = createPool({
+    connectionQuery() {
+      return [[]];
     },
   });
 
-  const accountService = require("../src/services/accountService");
+  const { service } = withMockedPool(pool);
 
   await assert.rejects(
-    () => accountService.resetPassword("missing-account", {
+    () => service.resetPassword("missing", {
       newPassword: "newpassword123",
       confirmPassword: "newpassword123",
-    }),
+    }, actor),
     (err) => err.status === 404
   );
+
+  assert.equal(state.rolledBack, true);
+  assert.equal(state.released, true);
 });

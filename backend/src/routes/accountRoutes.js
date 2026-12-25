@@ -1,8 +1,8 @@
 const router = require("express").Router();
 const accountController = require("../controllers/accountController");
-const { authorize } = require("../middlewares/authorize");
+const { requireRole } = require("../middlewares/authMiddleware");
 
-router.use(authorize("admin"));
+router.use(requireRole("ADMIN"));
 
 router.get("/", accountController.list);
 router.post("/", accountController.create);

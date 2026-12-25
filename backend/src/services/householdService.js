@@ -48,41 +48,104 @@ function validate(body) {
 async function list(q, { includeInactive = false } = {}) {
   const conditions = [];
   const params = [];
-
   if (!includeInactive) {
     conditions.push("is_active = 1");
   }
-
   const keyword = String(q ?? "").trim();
   if (keyword) {
     const like = `%${keyword}%`;
     conditions.push("(apartment_number LIKE ? OR head_name LIKE ?)");
     params.push(like, like);
   }
-
   const where = conditions.length ? `WHERE ${conditions.join(" AND ")}` : "";
-  const [rows] = await pool.query(`${SELECT} ${where} ORDER BY created_at DESC`, params);
+  const [rows] = await pool.query(
+    `${SELECT} ${where} ORDER BY created_at DESC`,
+    params
+  );
   return rows.map(formatHousehold);
 }
 
-async function create(body) {
+async function create(body, actor) {
   const data = validate(body);
   const id = crypto.randomUUID();
+  const conn = await pool.getConnection();
   try {
-    await pool.query(
-      "INSERT INTO households (id, apartment_number, area, head_name, is_active) VALUES (?, ?, ?, ?, 1)",
+    await conn.beginTransaction();
+    await conn.query(
+      `INSERT INTO households
+        (id, apartment_number, area, head_name, is_active)
+       VALUES (?, ?, ?, ?, 1)`,
       [id, data.apartmentNumber, data.area, data.headName]
     );
-  } catch (err) {
-    if (err.code === "ER_DUP_ENTRY") {
+    const [rows] = await conn.query(`${SELECT} WHERE id = ?`, [id]);
+    const after = formatHousehold(rows[0]);
+    if (actor) {
+      await logAction(conn, {
+        actor,
+        action: "CREATE_HOUSEHOLD",
+        entityType: "household",
+        entityId: id,
+        details: { after },
+      });
+    }
+    await conn.commit();
+    return after;
+  } catch (error) {
+    await conn.rollback();
+    if (error.code === "ER_DUP_ENTRY") {
       throw new AppError(409, "Số căn hộ đã tồn tại", {
         apartmentNumber: "Số căn hộ đã tồn tại",
       });
     }
-    throw err;
+    throw error;
+  } finally {
+    conn.release();
   }
-  const [rows] = await pool.query(`${SELECT} WHERE id = ?`, [id]);
-  return formatHousehold(rows[0]);
+}
+
+async function update(id, body, actor) {
+  const conn = await pool.getConnection();
+  try {
+    await conn.beginTransaction();
+    const [existing] = await conn.query(
+      `${SELECT} WHERE id = ? FOR UPDATE`,
+      [id]
+    );
+    if (!existing.length) {
+      throw new AppError(404, "Không tìm thấy hộ gia đình");
+    }
+    const before = formatHousehold(existing[0]);
+    const data = validate(body);
+    await conn.query(
+      `UPDATE households
+       SET apartment_number = ?, area = ?, head_name = ?
+       WHERE id = ?`,
+      [data.apartmentNumber, data.area, data.headName, id]
+    );
+    const [rows] = await conn.query(`${SELECT} WHERE id = ?`, [id]);
+    const after = formatHousehold(rows[0]);
+    if (actor) {
+      await logAction(conn, {
+        actor,
+        action: "UPDATE_HOUSEHOLD",
+        entityType: "household",
+        entityId: id,
+        details: { before, after },
+      });
+    }
+    await conn.commit();
+    return after;
+  } catch (error) {
+    await conn.rollback();
+    if (error.code === "ER_DUP_ENTRY") {
+      throw new AppError(409, "Số căn hộ đã tồn tại", {
+        apartmentNumber: "Số căn hộ đã tồn tại",
+      });
+    }
+    throw error;
+  } finally {
+    conn.release();
+  }
 }
 
 async function setActive(id, isActive, actor) {
@@ -91,7 +154,6 @@ async function setActive(id, isActive, actor) {
       isActive: "isActive phải là true hoặc false.",
     });
   }
-
   const conn = await pool.getConnection();
   try {
     await conn.beginTransaction();
@@ -102,24 +164,24 @@ async function setActive(id, isActive, actor) {
     if (!existing.length) {
       throw new AppError(404, "Không tìm thấy hộ gia đình.");
     }
-
-    await conn.query("UPDATE households SET is_active = ? WHERE id = ?", [
-      isActive ? 1 : 0,
-      id,
-    ]);
-
+    await conn.query(
+      "UPDATE households SET is_active = ? WHERE id = ?",
+      [isActive ? 1 : 0, id]
+    );
     if (actor) {
       await logAction(conn, {
         actor,
         action: isActive ? "ACTIVATE_HOUSEHOLD" : "DEACTIVATE_HOUSEHOLD",
         entityType: "household",
         entityId: id,
-        details: { apartmentNumber: existing[0].apartmentNumber, isActive },
+        details: {
+          apartmentNumber: existing[0].apartmentNumber,
+          isActive,
+        },
       });
     }
-
-    await conn.commit();
     const [rows] = await conn.query(`${SELECT} WHERE id = ?`, [id]);
+    await conn.commit();
     return formatHousehold(rows[0]);
   } catch (err) {
     await conn.rollback();
@@ -129,4 +191,4 @@ async function setActive(id, isActive, actor) {
   }
 }
 
-module.exports = { list, create, setActive };
+module.exports = { list, create, update, setActive };

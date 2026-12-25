@@ -24,6 +24,7 @@ if (!process.env.SESSION_SECRET) {
   throw new Error("Thiếu SESSION_SECRET trong file .env");
 }
 const sessionStore = new MySQLStore({}, pool); // tự tạo bảng `sessions`
+app.locals.sessionStore = sessionStore;
 
 app.use(
   session({

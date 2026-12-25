@@ -1,7 +1,6 @@
-
 # BlueMoon Backend
 
-Backend Node.js + Express + MySQL cho hệ thống quản lý chung cư BlueMoon. Hệ thống hỗ trợ quản lý hộ gia đình, nhân khẩu, tài khoản nội bộ, xác thực đăng nhập và các nghiệp vụ quản lý chung cư.
+Backend Node.js + Express + MySQL cho hệ thống quản lý chung cư BlueMoon. Hệ thống hỗ trợ quản lý hộ gia đình, nhân khẩu, tài khoản nội bộ, xác thực đăng nhập, quản lý khoản thu, thu phí, tạm trú/tạm vắng và báo cáo thống kê.
 
 ## 1. Yêu cầu môi trường
 
@@ -20,12 +19,37 @@ backend/
 │   ├── config/
 │   │   └── database.js
 │   ├── controllers/
+│   │   ├── accountController.js
+│   │   ├── authController.js
+│   │   ├── householdController.js
+│   │   ├── residentController.js
+│   │   └── ...
 │   ├── services/
+│   │   ├── accountService.js
+│   │   ├── auditService.js
+│   │   ├── authService.js
+│   │   ├── householdService.js
+│   │   ├── residentService.js
+│   │   ├── residencyService.js
+│   │   ├── reportService.js
+│   │   └── ...
 │   ├── routes/
+│   │   ├── accountRoutes.js
+│   │   ├── authRoutes.js
+│   │   ├── householdRoutes.js
+│   │   ├── residentRoutes.js
+│   │   ├── residencyRoutes.js
+│   │   ├── reportRoutes.js
+│   │   └── ...
 │   ├── middlewares/
+│   │   └── authMiddleware.js
 │   ├── utils/
 │   │   ├── AppError.js
-│   │   └── asyncHandler.js
+│   │   ├── asyncHandler.js
+│   │   ├── sessionUtils.js
+│   │   ├── residentValidation.js
+│   │   ├── reportAggregation.js
+│   │   └── ...
 │   ├── app.js
 │   └── server.js
 ├── tests/
@@ -33,14 +57,13 @@ backend/
 │   ├── authService.test.js
 │   ├── householdService.test.js
 │   ├── residentService.test.js
-│   ├── feeValidation.test.js
-│   ├── sprint2Services.test.js
 │   ├── sprint3Rbac.test.js
-│   ├── sprint3Services.test.js
-│   └── sprint3Validation.test.js
+│   └── ...
 ├── .env
 └── package.json
 ```
+
+Cấu trúc trên thể hiện các thành phần chính của backend. Các controller, route, service, tiện ích và file kiểm thử khác được tổ chức theo từng chức năng nghiệp vụ.
 
 ## 3. Cài đặt
 
@@ -53,7 +76,7 @@ npm install
 
 ## 4. Cấu hình database
 
-Mở MySQL Workbench, chạy file:
+Mở MySQL Workbench và chạy file:
 
 ```text
 database/schema.sql
@@ -74,6 +97,8 @@ SHOW TABLES;
 
 Database sử dụng MySQL với charset `utf8mb4`.
 
+**Lưu ý:** Nếu database đã tồn tại từ trước, cần kiểm tra và chạy các migration tương ứng để bổ sung những bảng hoặc cột mới. `CREATE TABLE IF NOT EXISTS` không tự động cập nhật cấu trúc của bảng đã tồn tại.
+
 ## 5. Cấu hình biến môi trường
 
 Tạo file `.env` trong thư mục `backend`:
@@ -92,9 +117,10 @@ SESSION_SECRET=mot_chuoi_ngau_nhien_dai
 Lưu ý:
 
 - Mỗi máy sử dụng mật khẩu MySQL riêng.
-- Nếu mật khẩu có ký tự đặc biệt như `#`, `$` hoặc `\`, nên đặt trong dấu nháy.
+- Nếu mật khẩu có ký tự đặc biệt như `#`, `$` hoặc `\`, nên đặt trong dấu nháy phù hợp.
 - Không commit file `.env` lên Git.
 - Không chia sẻ `SESSION_SECRET` hoặc thông tin kết nối database.
+- `SESSION_SECRET` phải được cấu hình trước khi khởi động backend.
 
 ## 6. Tạo tài khoản quản trị ban đầu
 
@@ -110,40 +136,59 @@ Mật khẩu được băm bằng bcrypt trước khi lưu vào database.
 
 Lưu ý:
 
-- Đây là tài khoản khởi tạo ban đầu.
+- Đây là các tài khoản khởi tạo ban đầu.
 - Thay mật khẩu mẫu bằng mật khẩu riêng khi triển khai.
-- Không tạo tài khoản bằng cách lưu mật khẩu dạng văn bản trực tiếp vào database.
+- Không lưu mật khẩu dạng văn bản trực tiếp vào database.
 - Không commit thông tin tài khoản và mật khẩu thực tế.
 
-## 7. Tài khoản và xác thực
+## 7. Tài khoản, xác thực và phân quyền
 
-Hệ thống hỗ trợ các vai trò tài khoản:
+Hệ thống hỗ trợ ba vai trò tài khoản:
 
-| Role | Ý nghĩa |
-|---|---|
-| `admin` | Quản trị viên |
-| `manager` | Người quản lý |
-| `treasurer` | Thủ quỹ |
+| Role trong database | Role phía frontend | Ý nghĩa |
+|---|---|---|
+| `admin` | `ADMIN` | Quản trị viên |
+| `manager` | `MANAGER` | Người quản lý |
+| `treasurer` | `TREASURER` | Thủ quỹ |
 
-Các chức năng quản lý tài khoản:
+### Chức năng quản lý tài khoản
 
 - Xem danh sách tài khoản.
-- Tìm kiếm tài khoản theo tên đăng nhập hoặc họ tên.
+- Tìm kiếm theo tên đăng nhập hoặc họ tên.
 - Lọc theo vai trò và trạng thái.
 - Tạo tài khoản mới.
 - Kích hoạt hoặc vô hiệu hóa tài khoản.
 - Đặt lại mật khẩu tài khoản.
+- Ngăn tài khoản tự vô hiệu hóa chính mình.
 
 ### Quy tắc bảo mật đăng nhập
 
 - Mật khẩu được băm bằng bcrypt.
-- Sử dụng session để duy trì trạng thái đăng nhập.
+- Sử dụng session lưu trong MySQL để duy trì trạng thái đăng nhập.
+- Session ID được thay mới khi đăng nhập thành công.
 - Người chưa đăng nhập không được truy cập các API yêu cầu xác thực.
-- Tài khoản bị vô hiệu hóa không thể đăng nhập.
-- Khóa tài khoản khi đạt 5 lần nhập sai mật khẩu liên tiếp.
+- Tài khoản bị vô hiệu hóa không thể tiếp tục sử dụng các API được bảo vệ.
+- Khóa tài khoản sau 5 lần nhập sai mật khẩu liên tiếp.
 - Thời gian khóa tài khoản là 10 phút.
-- Khi đăng nhập thành công hoặc hết thời gian khóa, bộ đếm số lần đăng nhập sai được đặt lại.
+- Khi hết thời gian khóa, bộ đếm được đặt lại khi tài khoản thực hiện lần đăng nhập tiếp theo.
+- Khi đăng nhập thành công, bộ đếm số lần đăng nhập sai được đặt lại.
 - Khi đặt lại mật khẩu, trạng thái khóa và bộ đếm đăng nhập sai cũng được đặt lại.
+- Khi vô hiệu hóa tài khoản hoặc đặt lại mật khẩu, các session cũ của tài khoản được hủy.
+- Khi người dùng tự đổi mật khẩu, các session khác của tài khoản bị hủy; session hiện tại được giữ lại.
+
+### Audit Log
+
+Hệ thống ghi nhận lịch sử các thao tác quan trọng, bao gồm:
+
+- Đăng nhập và đăng xuất.
+- Khóa tài khoản do nhập sai mật khẩu nhiều lần.
+- Đổi mật khẩu cá nhân.
+- Tạo tài khoản.
+- Kích hoạt hoặc vô hiệu hóa tài khoản.
+- Đặt lại mật khẩu tài khoản.
+- Các thao tác nghiệp vụ được tích hợp Audit Log như quản lý hộ gia đình, nhân khẩu và thu tiền.
+
+Các thao tác ghi dữ liệu nghiệp vụ có tích hợp Audit Log sử dụng transaction để bảo đảm dữ liệu nghiệp vụ và lịch sử thao tác được ghi nhận đồng bộ.
 
 ## 8. Danh sách API
 
@@ -164,13 +209,13 @@ Base URL: `/api/auth`
 | POST | `/api/auth/login` | Đăng nhập | Không |
 | GET | `/api/auth/session` | Lấy thông tin phiên đăng nhập hiện tại | Không |
 | POST | `/api/auth/logout` | Đăng xuất | Có |
-| POST | `/api/auth/change-password` | Đổi mật khẩu | Có |
+| POST | `/api/auth/change-password` | Đổi mật khẩu cá nhân | Có |
 
 ### Account Management
 
 Base URL: `/api/accounts`
 
-**Tất cả endpoint trong nhóm này đều yêu cầu đăng nhập bằng tài khoản có role `admin`.**
+Các endpoint trong nhóm này yêu cầu đăng nhập bằng tài khoản có role `ADMIN`.
 
 | Method | Endpoint | Mô tả |
 |---|---|---|
@@ -184,14 +229,14 @@ Base URL: `/api/accounts`
 - `PATCH /api/accounts/:id/password` là endpoint đặt lại mật khẩu do admin thực hiện.
 - `POST /api/auth/change-password` là endpoint để người dùng đã đăng nhập tự đổi mật khẩu.
 - Hai chức năng này khác nhau và không được nhầm lẫn.
+- Khi vô hiệu hóa tài khoản, hệ thống hủy các session của tài khoản đó.
+- Khi đặt lại mật khẩu, hệ thống hủy các session cũ để yêu cầu đăng nhập lại, ngoại trừ session hiện tại nếu admin đang tự đặt lại mật khẩu.
 
 ### Request Body
 
 #### 1. Đổi mật khẩu cá nhân
 
 **Endpoint:** `POST /api/auth/change-password`
-
-**Request body:**
 
 ```json
 {
@@ -200,6 +245,8 @@ Base URL: `/api/accounts`
   "confirmPassword": "NewPassword123"
 }
 ```
+
+Quy tắc:
 
 - Yêu cầu người dùng đã đăng nhập.
 - Mật khẩu mới phải có ít nhất 8 ký tự.
@@ -211,8 +258,6 @@ Base URL: `/api/accounts`
 
 **Endpoint:** `PATCH /api/accounts/:id/password`
 
-**Request body:**
-
 ```json
 {
   "newPassword": "NewPassword123",
@@ -220,25 +265,29 @@ Base URL: `/api/accounts`
 }
 ```
 
-- Chỉ tài khoản có role `admin` được thực hiện.
+Quy tắc:
+
+- Chỉ tài khoản có role `ADMIN` được thực hiện.
 - Mật khẩu mới phải có ít nhất 8 ký tự.
 - Mật khẩu xác nhận phải trùng mật khẩu mới.
 - Sau khi đặt lại mật khẩu, hệ thống reset số lần đăng nhập sai và trạng thái khóa tài khoản.
+- Các session cũ của tài khoản bị hủy.
 - Thành công trả về `204 No Content`.
 
 ### Households
 
-**Các endpoint trong nhóm này yêu cầu đăng nhập bằng tài khoản có role `admin` hoặc `manager`.**
+Các endpoint trong nhóm này yêu cầu đăng nhập bằng tài khoản có role `ADMIN` hoặc `MANAGER`.
 
 | Method | Endpoint | Mô tả |
 |---|---|---|
 | GET | `/api/households` | Danh sách hộ đang hoạt động (`?q=&includeInactive=true`) |
 | POST | `/api/households` | Thêm hộ gia đình |
-| PATCH | `/api/households/:id/status` | Bật/tắt trạng thái hộ (`{ isActive }`) + Audit Log |
+| PUT | `/api/households/:id` | Cập nhật thông tin hộ gia đình |
+| PATCH | `/api/households/:id/status` | Kích hoạt hoặc vô hiệu hóa hộ (`{ "isActive": true }`) + Audit Log |
 
 ### Residents
 
-**Các endpoint trong nhóm này yêu cầu đăng nhập bằng tài khoản có role `admin` hoặc `manager`.**
+Các endpoint trong nhóm này yêu cầu đăng nhập bằng tài khoản có role `ADMIN` hoặc `MANAGER`.
 
 | Method | Endpoint | Mô tả |
 |---|---|---|
@@ -246,9 +295,9 @@ Base URL: `/api/accounts`
 | POST | `/api/residents` | Thêm nhân khẩu |
 | PUT | `/api/residents/:id` | Cập nhật nhân khẩu |
 | PATCH | `/api/residents/:id/move-out` | Đánh dấu đã chuyển đi (`is_residing = 0`) + Audit Log |
-| PATCH | `/api/residents/:id/residing` | Cập nhật trạng thái cư trú (`{ isResiding }`) + Audit Log |
+| PATCH | `/api/residents/:id/residing` | Cập nhật trạng thái cư trú (`{ "isResiding": true }`) + Audit Log |
 
-### Sprint 2 — Danh mục khoản thu, Bảng phí tháng & Thu tiền
+### Sprint 2 — Danh mục khoản thu, Bảng phí tháng và Thu tiền
 
 | Method | Đường dẫn | Mô tả | Quyền |
 |---|---|---|---|
@@ -259,15 +308,15 @@ Base URL: `/api/accounts`
 | POST | `/api/fee-sheets` | Lập bảng phí tháng chính thức (`period`) cho các hộ `is_active = 1` | `ADMIN`, `TREASURER` |
 | GET | `/api/fee-sheets/:period` | Lấy bảng phí tháng đã lập | `ADMIN`, `TREASURER` |
 | GET | `/api/charges` | Danh sách dòng phải thu (`?period=&q=&status=`) | `ADMIN`, `TREASURER` |
-| POST | `/api/charges/:id/receipt` | Xác nhận thu tiền mặt (`method`) + ghi Audit Log | `ADMIN`, `TREASURER` |
+| POST | `/api/charges/:id/receipt` | Xác nhận thu tiền mặt (`method`) + Audit Log | `ADMIN`, `TREASURER` |
 
-### Sprint 3 — Tạm trú / Tạm vắng & Báo cáo thống kê
+### Sprint 3 — Tạm trú / Tạm vắng và Báo cáo thống kê
 
 | Method | Đường dẫn | Mô tả | Quyền |
 |---|---|---|---|
 | GET | `/api/residency-records` | Danh sách tạm trú/tạm vắng (`?q=&type=&term=&from=&to=`) | `ADMIN`, `MANAGER` |
 | GET | `/api/residency-records/:id` | Chi tiết một hồ sơ cư trú | `ADMIN`, `MANAGER` |
-| POST | `/api/residency-records` | Đăng ký tạm trú/tạm vắng (`requestId` idempotent, chặn chồng lấn & chặn người đã chuyển đi) | `ADMIN`, `MANAGER` |
+| POST | `/api/residency-records` | Đăng ký tạm trú/tạm vắng (`requestId` idempotent, chặn chồng lấn và chặn người đã chuyển đi) | `ADMIN`, `MANAGER` |
 | GET | `/api/reports/fees` | Báo cáo thu phí (`?mode=month\|range&period=&from=&to=&feeId=&q=&status=`) | `ADMIN`, `TREASURER` |
 | GET | `/api/reports/debts` | Báo cáo công nợ (`?mode=month\|range&period=&from=&to=&feeId=&q=`) | `ADMIN`, `TREASURER` |
 
@@ -283,6 +332,7 @@ Các API danh sách hỗ trợ tham số tìm kiếm hoặc lọc tương ứng.
 - Số căn hộ không được trùng.
 - Diện tích phải lớn hơn 0.
 - Diện tích tối đa hai chữ số thập phân.
+- Hộ gia đình có thể được kích hoạt hoặc vô hiệu hóa thay vì xóa trực tiếp.
 
 ### Nhân khẩu
 
@@ -303,8 +353,10 @@ Các API danh sách hỗ trợ tham số tìm kiếm hoặc lọc tương ứng.
 
 - Tên đăng nhập không được trùng.
 - Mật khẩu khi tạo hoặc đặt lại phải có ít nhất 8 ký tự.
-- Vai trò phải thuộc danh sách role hợp lệ.
+- Vai trò phải thuộc danh sách role hợp lệ: `admin`, `manager`, `treasurer`.
 - Không cho phép tài khoản tự vô hiệu hóa chính mình.
+- Khi vô hiệu hóa tài khoản, hệ thống reset bộ đếm đăng nhập sai và trạng thái khóa.
+- Khi đặt lại mật khẩu, hệ thống reset bộ đếm đăng nhập sai và trạng thái khóa.
 
 ## 10. Định dạng phản hồi lỗi
 
@@ -324,12 +376,12 @@ Backend sử dụng định dạng lỗi thống nhất:
 | 200 | Thành công |
 | 201 | Tạo dữ liệu thành công |
 | 204 | Thành công, không có nội dung trả về |
-| 400 | Tham số truy vấn/lọc không hợp lệ |
+| 400 | Request không hợp lệ theo quy tắc của endpoint |
 | 401 | Chưa đăng nhập hoặc thông tin đăng nhập không hợp lệ |
 | 403 | Không có quyền thực hiện |
 | 404 | Không tìm thấy dữ liệu |
-| 409 | Dữ liệu bị trùng |
-| 422 | Dữ liệu đầu vào không hợp lệ |
+| 409 | Dữ liệu bị trùng hoặc xung đột |
+| 422 | Dữ liệu đầu vào hoặc tham số tìm kiếm không hợp lệ |
 | 423 | Tài khoản đang bị khóa tạm thời |
 | 500 | Lỗi máy chủ |
 
@@ -341,14 +393,14 @@ Sử dụng Node.js built-in test runner:
 npm test
 ```
 
-Các nhóm kiểm thử hiện tại:
+Các nhóm kiểm thử được tổ chức theo chức năng:
 
 - `accountService`: kiểm tra nghiệp vụ quản lý tài khoản.
 - `authService`: kiểm tra đăng nhập, đổi mật khẩu và cơ chế khóa tài khoản.
 - `householdService`: kiểm tra nghiệp vụ hộ gia đình.
 - `residentService`: kiểm tra nghiệp vụ nhân khẩu.
-- `feeValidation`, `sprint2Services`: khoản thu, bảng phí tháng và thu tiền.
-- `sprint3*`: phân quyền, tạm trú/tạm vắng và báo cáo.
+- `feeValidation`, `sprint2Services`: kiểm tra khoản thu, bảng phí tháng và thu tiền.
+- `sprint3*`: kiểm tra phân quyền, tạm trú/tạm vắng và báo cáo.
 
 Test sử dụng `node:test` và `node:assert/strict`.
 
@@ -427,6 +479,7 @@ Lưu ý: Không commit `cookies.txt` hoặc các file JSON chứa dữ liệu ki
 | `Duplicate entry` | Dữ liệu có giá trị bị trùng, ví dụ tên đăng nhập hoặc số căn hộ. |
 | API trả về `401` | Kiểm tra trạng thái đăng nhập và cookie session. |
 | API trả về `403` | Tài khoản không có quyền thực hiện thao tác hoặc không đủ quyền truy cập. |
+| API trả về `422` | Dữ liệu đầu vào hoặc tham số tìm kiếm không hợp lệ. |
 | API trả về `423` | Tài khoản đang bị khóa tạm thời do nhập sai mật khẩu nhiều lần. |
 
 ## 16. Lưu ý khi phát triển
@@ -436,4 +489,6 @@ Lưu ý: Không commit `cookies.txt` hoặc các file JSON chứa dữ liệu ki
 - Không ghi mật khẩu hoặc password hash vào log.
 - Sử dụng unit test trước khi tích hợp hoặc thay đổi nghiệp vụ.
 - Các thay đổi database cần được cập nhật đồng bộ với backend.
+- Các thao tác ghi dữ liệu có Audit Log cần thực hiện trong cùng transaction với thao tác nghiệp vụ.
+- Sử dụng transaction và khóa bản ghi khi cần bảo vệ dữ liệu trước các thao tác đồng thời.
 - Không tự ý chạy `npm audit fix --force` nếu chưa đánh giá ảnh hưởng đến phiên bản dependency.
