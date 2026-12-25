@@ -1,8 +1,9 @@
 import { useEffect, useRef } from 'react';
-import { Banknote, Building2, CalendarDays, ChartNoAxesCombined, ContactRound, KeyRound, LayoutDashboard, List, LogOut, MapPin, Menu, Users, X } from 'lucide-react';
+import { Banknote, Building2, CalendarDays, ChartNoAxesCombined, ContactRound, KeyRound, LayoutDashboard, List, LogOut, MapPin, Menu, Users, UserRoundCog, X } from 'lucide-react';
 import { Link, NavLink, Outlet, useLocation } from 'react-router-dom';
 import Brand from './Brand.jsx';
 import { roleLabels, routeAccess } from '../services/permissions.js';
+import { useMock } from '../services/index.js';
 
 const mainLinks = [
   { path: '/', label: 'Tổng quan', Icon: LayoutDashboard },
@@ -13,6 +14,7 @@ const mainLinks = [
 const reportLink = { path: '/bao-cao', label: 'Báo cáo thống kê', Icon: ChartNoAxesCombined };
 const passwordLink = { path: '/doi-mat-khau', label: 'Đổi mật khẩu', Icon: KeyRound };
 const accountLink = { path: '/tai-khoan', label: 'Thông tin tài khoản', Icon: ContactRound };
+const manageAccountsLink = { path: '/quan-ly-tai-khoan', label: 'Quản lý tài khoản', Icon: UserRoundCog };
 const feeLinks = [
   { path: '/khoan-thu', label: 'Danh mục khoản thu', Icon: List },
   { path: '/bang-phi', label: 'Bảng phí tháng', Icon: CalendarDays },
@@ -31,7 +33,7 @@ const groups = [
   { label: 'QUẢN LÝ', links: mainLinks },
   { label: 'THU PHÍ', links: feeLinks },
   { label: 'BÁO CÁO', links: [reportLink] },
-  { label: 'TÀI KHOẢN', links: [accountLink, passwordLink] },
+  { label: 'TÀI KHOẢN', links: [accountLink, passwordLink, ...(!useMock ? [manageAccountsLink] : [])] },
 ];
 
 function Sidebar({ user, onLogout, onNavigate, mobile = false }) {
@@ -61,7 +63,7 @@ function Sidebar({ user, onLogout, onNavigate, mobile = false }) {
 export default function AppLayout({ user, onLogout }) {
   const { pathname } = useLocation();
   const menu = useRef(null);
-  const current = [...mainLinks, ...feeLinks, reportLink, accountLink, passwordLink].find((item) => item.path === pathname);
+  const current = groups.flatMap((group) => group.links).find((item) => item.path === pathname);
   const closeMenu = () => menu.current?.close();
 
   useEffect(() => {

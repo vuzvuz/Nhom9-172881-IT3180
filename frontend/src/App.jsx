@@ -2,6 +2,7 @@ import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import AppLayout from './components/AppLayout.jsx';
 import RequireAccess from './components/RequireAccess.jsx';
 import Account from './pages/Account.jsx';
+import Accounts from './pages/Accounts.jsx';
 import Forbidden from './pages/Forbidden.jsx';
 import { useAuth } from './hooks/useAuth.js';
 import { useEffect, useState } from 'react';
@@ -50,6 +51,7 @@ export default function App() {
           ['/tam-tru-tam-vang', <Residency />], ['/bao-cao', <Reports />],
           ['/khoan-thu', <FeeCatalog />], ['/bang-phi', <MonthlyFees />],
           ['/thu-phi', <Collections user={user} />], ['/tai-khoan', <Account user={user} />],
+          ['/quan-ly-tai-khoan', <Accounts user={user} />],
           ['/doi-mat-khau', <ChangePassword />],
         ].map(([path, page]) => <Route key={path} path={path} element={<RequireAccess user={user}>{page}</RequireAccess>} />)}
         <Route path="/403" element={<Forbidden user={user} />} />
