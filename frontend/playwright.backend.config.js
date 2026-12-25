@@ -1,7 +1,7 @@
 import base from './playwright.config.js';
 export default {
   ...base,
-  testMatch: '**/backend.spec.js',
+  testMatch: process.env.BLUEMOON_LIVE_API === '1' ? '**/backend.live.spec.js' : '**/backend.spec.js',
   use: { ...base.use, baseURL: 'http://127.0.0.1:5177' },
   webServer: {
     ...base.webServer,
